@@ -150,3 +150,18 @@ test('the menu and checklist follow the cycle, and a tick on two devices is one 
   await syncOnce(a, r); await syncOnce(b, r); await syncOnce(a, r);
   expect(await a.rows('habit_logs').count()).toBe(1); expect(await b.pending()).toBe(0);
 });
+
+test('a backup brings back deleted and changed entries, keeps newer ones, and reaches the cloud', async () => {
+  const { makeBackup, restoreBackup, setsCsv } = await import('../src/backup');
+  const a = device(), pc = device(), r = remote(ME), e = await a.save('exercises', bench), f = await a.save('exercises', { ...bench, name: 'Row' });
+  const s = await a.save('sessions', { workout_id: null, name: 'Push', day: '2027-01-01', started_at: '2027-01-01T10:00:00Z', finished_at: '2027-01-01T11:00:00Z' });
+  await a.save('sets', { session_id: s.id, exercise_id: e.id, position: 1, kg: 62.5, level: null, reps: 8, seconds: null, metres: null, note: 'Good, "clean" form' });
+  await syncOnce(a, r); const text = JSON.stringify(await makeBackup(a, ME));
+  expect((await setsCsv(a)).split('\r\n')[1]).toBe('2027-01-01,Push,Bench press,1,62.5,,8,,,"Good, ""clean"" form"');
+  await a.remove('exercises', e.id); await a.save('exercises', { id: f.id, name: 'Oops' }); const g = await a.save('exercises', { ...bench, name: 'New' }); await syncOnce(a, r);
+  await expect(restoreBackup(a, FRIEND, text)).rejects.toThrow('another account'); await expect(restoreBackup(a, ME, '{}')).rejects.toThrow('isn’t');
+  expect(await restoreBackup(a, ME, text)).toBe(2); expect(await restoreBackup(a, ME, text)).toBe(0);
+  await syncOnce(a, r); await syncOnce(pc, r);
+  const at = async (id: string) => pc.rows('exercises').get(id);
+  expect(await at(e.id)).toMatchObject({ deleted: false, name: 'Bench press' }); expect((await at(f.id))?.name).toBe('Row'); expect((await at(g.id))?.name).toBe('New');
+});

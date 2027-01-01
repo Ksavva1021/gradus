@@ -9,3 +9,7 @@ A private workout and meal tracker for iPhone and PC. It works offline: everythi
 - `npm run dev`: runs the app locally
 
 No personal data is in this repository. The key in `.env` is Supabase's publishable key, which is meant to be public.
+
+## Adding a friend
+
+In Supabase, go to Authentication, Users, Add user, Create new user. Type their email and a starting password, and keep "Auto Confirm User" on. Send them the app's address and that password; they can change it in Settings. Everyone sees only their own data.

@@ -1,14 +1,15 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { arrivedToSetPassword, lastUser, remember, sb, type User } from './auth';
-import { GradusDB, type Unit } from './db';
+import { GradusDB } from './db';
 import { Icon, type IconName } from './icons';
 import { Login } from './Login';
 import { Plan, WorkoutEditor } from './Plan';
 import { Progress } from './Progress';
+import { BackupReminder, Settings } from './Settings';
 import { startSync, supabaseRemote, type SyncState } from './sync';
 import { DoneScreen, ExerciseScreen, SessionScreen, Today } from './Train';
-import { useSettings, useView, type Ctx } from './ui';
+import { useView, type Ctx } from './ui';
 
 export function App() {
   const [user, setUser] = useState<User | null>(lastUser);
@@ -50,16 +51,11 @@ function Home({ user, onOut }: { user: User; onOut: () => void }) {
     <>
       <main className={`app${tab === 'Today' || tab === 'Progress' ? ' roomy' : ''}`}>
         <header className="top"><div>{tab === 'Today' && <span className="muted small">{new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</span>}<h1>{tab}</h1></div><span className="pill" role="status"><span style={{ color: state === 'error' ? 'var(--bad)' : state === 'offline' ? '#FFC44A' : 'var(--ok)', display: 'flex' }}><Icon name="cloud" size={16} /></span>{label}</span></header>
-        {tab === 'Today' ? <Today ctx={ctx} toPlan={() => setTab('Plan')} /> : tab === 'Plan' ? <Plan ctx={ctx} />
-          : tab === 'Settings' ? <><UnitSetting ctx={ctx} /><section className="card"><p><span className="muted small">Logged in as</span><br />{user.email}</p><button className="quiet" onClick={out}>Log out</button></section></>
+        {tab === 'Today' ? <><BackupReminder ctx={ctx} /><Today ctx={ctx} toPlan={() => setTab('Plan')} /></> : tab === 'Plan' ? <Plan ctx={ctx} />
+          : tab === 'Settings' ? <Settings ctx={ctx} email={user.email} out={out} />
           : <Progress ctx={ctx} />}
       </main>
       <nav aria-label="Main">{TABS.map(([t, i]) => <button key={t} aria-current={t === tab ? 'page' : undefined} onClick={() => setTab(t)}><Icon name={i} size={23} />{t}</button>)}</nav>
     </>
   );
-}
-
-function UnitSetting({ ctx }: { ctx: Ctx }) {
-  const s = useSettings(ctx);
-  return <section className="card"><div className="head"><h2>Weight unit</h2><div className="units" role="group" aria-label="Weight unit">{(['kg', 'lb'] as Unit[]).map((u) => <button key={u} aria-pressed={u === s.unit} onClick={() => s.set({ unit: u })}>{u}</button>)}</div></div><p className="muted small">You can also switch a single exercise while you log it.</p></section>;
 }

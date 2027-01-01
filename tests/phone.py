@@ -12,6 +12,7 @@ def server(route):
         if 'wrong' in (r.post_data or ''): return route.fulfill(status=400, headers=H, json=dict(code='invalid_credentials', error_code='invalid_credentials', msg='Invalid login credentials'))
         exp = int(time.time()) + 3600
         return route.fulfill(headers=H, json=dict(access_token=f"{b64(dict(alg='HS256', typ='JWT'))}.{b64(dict(sub=U['id'], exp=exp))}.x", token_type='bearer', expires_in=3600, expires_at=exp, refresh_token='r', user=U))
+    if path.endswith('/user'): return route.fulfill(headers=H, json=U)
     if '/rest/v1/' in path:
         t = store.setdefault(path.split('/')[-1], {})
         if r.method == 'POST':
