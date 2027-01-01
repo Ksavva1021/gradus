@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 import { beforeEach, expect, test } from 'vitest';
 import { GradusDB, type Row, type TableName } from '../src/db';
@@ -16,7 +16,7 @@ const as = <T,>(user: string, f: (q: (s: string, p?: unknown[]) => Promise<any[]
 const remote = (user: string): Remote => ({
   push: (t, rows) => as(user, async (q) => {
     for (const r of rows) {
-      const k = Object.keys(r), v = k.map((c) => (r[c] && typeof r[c] === 'object' && c === 'items' ? JSON.stringify(r[c]) : r[c]));
+      const k = Object.keys(r), v = k.map((c) => (r[c] && typeof r[c] === 'object' && (c === 'items' || c === 'cycle') ? JSON.stringify(r[c]) : r[c]));
       await q(`insert into ${t} (${k}) values (${k.map((_, i) => `$${i + 1}`)}) on conflict (id) do update set ${k.map((c) => `${c}=excluded.${c}`)}`, v);
     }
   }),
@@ -31,7 +31,7 @@ beforeEach(async () => {
   await pg.exec(`create role anon; create role authenticated; create schema auth; grant usage on schema auth to authenticated, anon;
     create table auth.users (id uuid primary key); insert into auth.users values ('${ME}'), ('${FRIEND}');
     create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.uid', true), '')::uuid $$;`);
-  await pg.exec(readFileSync('supabase/migrations/0001_foundation.sql', 'utf8'));
+  for (const f of readdirSync('supabase/migrations').sort()) await pg.exec(readFileSync(`supabase/migrations/${f}`, 'utf8'));
 });
 
 test('a save on the phone reaches the PC', async () => {
@@ -98,3 +98,30 @@ test('more than one page of history syncs', async () => {
   await syncOnce(phone, r); await syncOnce(pc, r);
   expect(await pc.rows('exercises').count()).toBe(620);
 }, 30_000);
+
+test('the cycle moves on by workouts, with rest days in between', async () => {
+  const { upNext } = await import('../src/training');
+  const cycle = ['a', 'b', 'c', null, 'd', 'e', null];
+  const s = (workout_id: string, day: string, extra = {}) => ({ id: day, updated_at: '', deleted: false, workout_id, name: '', day, started_at: `${day}T10:00:00Z`, finished_at: `${day}T11:00:00Z`, ...extra });
+  const at = (l: any[], d: string) => upNext(cycle, l, d);
+  expect(at([], '2027-01-01')).toEqual({ workoutId: 'a', rest: false, doneToday: false });
+  expect(at([s('c', '2026-12-31', { imported: true })], '2027-01-01').workoutId).toBe('a');
+  expect(at([s('a', '2027-01-01')], '2027-01-01')).toEqual({ workoutId: 'b', rest: false, doneToday: true });
+  expect(at([s('a', '2027-01-01')], '2027-01-09')).toEqual({ workoutId: 'b', rest: false, doneToday: false });
+  expect(at([s('c', '2027-01-01')], '2027-01-02')).toEqual({ workoutId: 'd', rest: true, doneToday: false });
+  expect(at([s('c', '2027-01-01')], '2027-01-03')).toEqual({ workoutId: 'd', rest: false, doneToday: false });
+  expect(at([s('e', '2027-01-01')], '2027-01-03').workoutId).toBe('a');
+});
+test('what to beat comes from the same workout, and a corrected machine keeps its history', async () => {
+  const { lastTime, changeKind } = await import('../src/training');
+  const d = device(), e = await d.save('exercises', bench);
+  const add = async (w: string, day: string, kg: number, imported = false) => {
+    const s = await d.save('sessions', { workout_id: w, name: w, day, started_at: `${day}T10:00:00Z`, finished_at: `${day}T11:00:00Z`, imported });
+    await d.save('sets', { session_id: s.id, exercise_id: e.id, position: 1, kg, level: null, reps: 8 }); return s.id;
+  };
+  await add('a', '2027-12-31', 5, true); await add('a', '2027-01-01', 60); await add('b', '2027-01-05', 50);
+  expect((await lastTime(d, e.id, 'a', ''))?.sets[0].kg).toBe(60);
+  expect((await lastTime(d, e.id, 'new', ''))?.sets[0].kg).toBe(50);
+  await changeKind(d, e as any, 'level');
+  expect((await lastTime(d, e.id, 'a', ''))?.sets[0]).toMatchObject({ kg: null, level: 60, reps: 8 });
+});
