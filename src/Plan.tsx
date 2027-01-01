@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { DailyPlan } from './Daily';
 import type { Exercise, Kind, Unit } from './db';
 import { Icon } from './icons';
 import { changeKind, SET_NAME, type PlanItem, type PlanSet, type SetType, type Workout } from './training';
@@ -27,6 +28,7 @@ export function Plan({ ctx }: { ctx: Ctx }) {
         {cycle.map((id, i) => { const name = workouts.find((w) => w.id === id)?.name ?? 'Rest'; return <div className="row slim" key={i}><span className={`n${id ? ' ok' : ''}`}>{i + 1}</span><div><b>{name}</b></div>{editing && <><Move name={name} i={i} n={cycle.length} on={(by) => set(swap(cycle, i, by))} /><button className="quiet small" aria-label={`Remove ${name}, day ${i + 1}`} onClick={() => set(cycle.filter((_, j) => j !== i))}>Remove</button></>}</div>; })}
         {editing && <div className="chips"><button onClick={() => set([...cycle, null])}>Add rest</button>{workouts.map((w) => <button key={w.id} onClick={() => set([...cycle, w.id])}>Add {w.name}</button>)}</div>}
       </section>}
+      <DailyPlan ctx={ctx} />
       <Exercises ctx={ctx} list={exercises} unit={settings.unit} />
     </>
   );

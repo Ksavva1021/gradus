@@ -125,3 +125,28 @@ test('what to beat comes from the same workout, and a corrected machine keeps it
   await changeKind(d, e as any, 'level');
   expect((await lastTime(d, e.id, 'a', ''))?.sets[0]).toMatchObject({ kg: null, level: 60, reps: 8 });
 });
+
+test('weekly charts, one-rep max and the log book point', async () => {
+  const { metrics, weekly, weekOf } = await import('../src/stats');
+  expect(weekOf('2027-01-03')).toBe('2026-12-28'); expect(weekOf('2027-01-04')).toBe('2027-01-04');
+  const ses = (id: string, day: string, imported = false) => [id, { id, day, imported, deleted: false }] as any, map = new Map<string, any>([ses('log', '2026-12-31', true), ses('a', '2027-01-01'), ses('b', '2027-01-03'), ses('c', '2027-01-13')]);
+  const set = (session_id: string, kg: number, reps: number) => ({ session_id, kg, reps, deleted: false }) as any;
+  const sets = [set('log', 20, 8), set('a', 50, 10), set('b', 60, 5), set('c', 60, 1)], [top, vol, max] = metrics('weight', 'kg');
+  expect(weekly(sets, map, top).map((p) => p.value)).toEqual([20, 60, null, 60]);
+  expect(weekly(sets, map, vol).map((p) => p.value)).toEqual([160, 800, null, 60]);
+  expect(weekly(sets, map, max).map((p) => p.value)).toEqual([25.5, 70, null, 60]);
+  expect(metrics('cardio', 'kg')[2].of([{ seconds: 600, metres: 2000 } as any])).toBe(12);
+});
+test('the menu and checklist follow the cycle, and a tick on two devices is one tick', async () => {
+  const { applies, dayId, dayPlan } = await import('../src/stats');
+  const s = (workout_id: string, day: string) => ({ workout_id, day, started_at: `${day}T10:00:00Z`, finished_at: `${day}T11:00:00Z`, deleted: false }) as any, cycle = ['push', 'legs', null];
+  const cardio = { days: 'all' as const, except_workout: 'legs' };
+  expect(dayPlan('2027-01-05', cycle, [s('push', '2027-01-04')], '2027-01-05')).toEqual({ train: true, workoutId: 'legs' });
+  expect(applies(cardio, dayPlan('2027-01-05', cycle, [s('push', '2027-01-04')], '2027-01-05'))).toBe(false);
+  expect(dayPlan('2027-01-06', cycle, [s('legs', '2027-01-05')], '2027-01-06').train).toBe(false);
+  expect(dayPlan('2027-01-05', cycle, [s('legs', '2027-01-05')], '2027-01-06')).toEqual({ train: true, workoutId: 'legs' });
+  const a = device(), b = device(), h = await a.save('habits', { name: 'Steps', detail: null, days: 'all', except_workout: null, position: 0 }), r = remote(ME);
+  for (const d of [a, b]) await d.save('habit_logs', { id: await dayId(h.id, '2027-01-05'), day: '2027-01-05', habit_id: h.id });
+  await syncOnce(a, r); await syncOnce(b, r); await syncOnce(a, r);
+  expect(await a.rows('habit_logs').count()).toBe(1); expect(await b.pending()).toBe(0);
+});

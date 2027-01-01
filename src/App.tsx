@@ -5,6 +5,7 @@ import { GradusDB, type Unit } from './db';
 import { Icon, type IconName } from './icons';
 import { Login } from './Login';
 import { Plan, WorkoutEditor } from './Plan';
+import { Progress } from './Progress';
 import { startSync, supabaseRemote, type SyncState } from './sync';
 import { DoneScreen, ExerciseScreen, SessionScreen, Today } from './Train';
 import { useSettings, useView, type Ctx } from './ui';
@@ -47,11 +48,11 @@ function Home({ user, onOut }: { user: User; onOut: () => void }) {
   if (open) return <main className="app deep">{open}</main>;
   return (
     <>
-      <main className="app">
+      <main className={`app${tab === 'Today' || tab === 'Progress' ? ' roomy' : ''}`}>
         <header className="top"><div>{tab === 'Today' && <span className="muted small">{new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</span>}<h1>{tab}</h1></div><span className="pill" role="status"><span style={{ color: state === 'error' ? 'var(--bad)' : state === 'offline' ? '#FFC44A' : 'var(--ok)', display: 'flex' }}><Icon name="cloud" size={16} /></span>{label}</span></header>
         {tab === 'Today' ? <Today ctx={ctx} toPlan={() => setTab('Plan')} /> : tab === 'Plan' ? <Plan ctx={ctx} />
           : tab === 'Settings' ? <><UnitSetting ctx={ctx} /><section className="card"><p><span className="muted small">Logged in as</span><br />{user.email}</p><button className="quiet" onClick={out}>Log out</button></section></>
-          : <section className="card"><h2>Coming next</h2><p className="muted">A chart for each exercise. Everything you log now will be in them.</p></section>}
+          : <Progress ctx={ctx} />}
       </main>
       <nav aria-label="Main">{TABS.map(([t, i]) => <button key={t} aria-current={t === tab ? 'page' : undefined} onClick={() => setTab(t)}><Icon name={i} size={23} />{t}</button>)}</nav>
     </>

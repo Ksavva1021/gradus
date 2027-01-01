@@ -1,6 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 
-export const TABLES = ['settings', 'exercises', 'workouts', 'sessions', 'sets', 'meals', 'meal_logs'] as const;
+export const TABLES = ['settings', 'exercises', 'workouts', 'sessions', 'sets', 'meals', 'meal_logs', 'habits', 'habit_logs'] as const;
 export type TableName = (typeof TABLES)[number];
 export type Kind = 'weight' | 'level' | 'body' | 'cardio';
 export type Unit = 'kg' | 'lb';
@@ -16,6 +16,7 @@ export class GradusDB extends Dexie {
       settings: 'id, dirty', exercises: 'id, dirty, name', workouts: 'id, dirty', sessions: 'id, dirty, day',
       sets: 'id, dirty, session_id, exercise_id', meals: 'id, dirty', meal_logs: 'id, dirty, day', meta: 'key',
     });
+    this.version(2).stores({ habits: 'id, dirty', habit_logs: 'id, dirty, day' });
   }
   rows<T extends Row = Row>(t: TableName) { return this.table<T, string>(t); }
 

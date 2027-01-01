@@ -1,6 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useState } from 'react';
 import type { Exercise, Unit } from './db';
+import { Daily } from './Daily';
 import { Icon } from './icons';
 import { describe, fromKg, lastTime, num, SET_NAME, today, toKg, upNext, type PlanItem, type PlanSet, type Session, type SetRow, type Workout } from './training';
 import { Badge, Bar, Hero, heroFor, Quote, range, summary, useExercises, useSessions, useSettings, useWorkouts, type Ctx } from './ui';
@@ -20,7 +21,7 @@ export function Today({ ctx, toPlan }: { ctx: Ctx; toPlan: () => void }) {
   const workouts = useWorkouts(db), sessions = useSessions(db), exercises = useExercises(db), settings = useSettings(ctx);
   const [picked, setPicked] = useState<string | null>(null);
   if (!workouts || !sessions || !exercises || !settings.ready) return null;
-  if (!workouts.length) return <><Hero img={heroFor()} title="Build your first workout"><button className="primary" onClick={toPlan}>Go to Plan</button></Hero><Quote /></>;
+  if (!workouts.length) return <><Hero img={heroFor()} title="Build your first workout"><button className="primary" onClick={toPlan}>Go to Plan</button></Hero><Daily ctx={ctx} cycle={[]} sessions={sessions} /><Quote /></>;
   const open = sessions.filter((s) => !s.finished_at && !s.imported).sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
   const cycle = settings.cycle.filter((id) => id === null || workouts.some((w) => w.id === id));
   const next = upNext(cycle, sessions);
@@ -35,6 +36,7 @@ export function Today({ ctx, toPlan }: { ctx: Ctx; toPlan: () => void }) {
         const c = workouts.find((x) => x.id === id);
         return c ? <button key={i} className={i === lit ? 'on' : ''} aria-current={i === lit ? 'step' : undefined} aria-pressed={c.id === w.id && !resting} onClick={() => setPicked(c.id)}>{c.name}</button>
           : <span key={i} className={i === lit ? 'on' : ''}>Rest</span>; })}</div>}
+      <div className="cols"><div>
       {resting
         ? <Hero img={heroFor(w)} title="Rest day" tags={[`Next: ${w.name}`]}><button className="ghost" onClick={() => setPicked(w.id)}>Train anyway</button></Hero>
         : <Hero img={heroFor(w)} title={w.name} tags={[`${w.items.length} exercises`, `${w.items.reduce((n, i) => n + i.sets.length, 0)} sets`]}>
@@ -45,7 +47,10 @@ export function Today({ ctx, toPlan }: { ctx: Ctx; toPlan: () => void }) {
           </Hero>}
       {!resting && <section className="card"><h2>Exercises</h2>{w.items.map((i, n) => { const e = exercises.find((x) => x.id === i.exercise_id); return e && (
         <div className="row" key={n}><Badge kind={e.kind} /><div><b>{e.name}</b><span className="muted small">{summary(i.sets, e.kind)}</span></div></div>); })}</section>}
+      </div><div>
+      <Daily ctx={ctx} cycle={cycle} sessions={sessions} />
       <Quote />
+      </div></div>
     </>
   );
 }
