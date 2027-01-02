@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { linkError, logOut, sb } from './auth';
+import { Icon } from './icons';
 import bg from './img/login.jpg';
 import mark from './img/mark.svg';
 import { NewPassword, problem } from './password';
@@ -12,6 +13,8 @@ const friendly = (m: string) =>
   : /expired|invalid/i.test(m) ? 'That code is wrong or too old. Check it, or ask for a new one.'
   : m;
 
+/** An iPhone in the browser. The installed app opens full screen and keeps its data for good. */
+const toInstall = () => /iPhone|iPad/.test(navigator.userAgent) && !(navigator as { standalone?: boolean }).standalone;
 // Reading the email can make the phone close this app, so remember that a code was asked for.
 const ASKED = 'gradus-asked', waitingFor = () => { try { const x = JSON.parse(localStorage.getItem(ASKED) ?? 'null'); return x && Date.now() - x.at < 36e5 ? String(x.email) : ''; } catch { return ''; } }; // codes work for an hour
 
@@ -54,6 +57,7 @@ export function Login({ setPassword, ended, email: known, onDone, onSaved }: { s
         {msg && <p role="alert" className={msg.bad ? 'bad' : 'muted'}>{msg.text}</p>}
         <button className="primary" disabled={busy}>{busy ? 'One moment' : setPassword ? 'Save password' : 'Log in'}</button>
         {!setPassword && <button type="button" className="quiet" disabled={busy} onClick={forgot}>Forgot password</button>}
+        {!setPassword && toInstall() && <details className="install"><summary><b>Put Gradus on your home screen</b></summary><ol><li>In Safari, tap Share <Icon name="share" size={16} /></li><li>Choose Add to Home Screen, then Add</li><li>Open Gradus from the new icon and log in there</li></ol></details>}
       </form>
     </div>
   );

@@ -3,6 +3,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import { sb } from './auth';
 import { give, lastBackup, restoreBackup, saveBackup, setsCsv } from './backup';
 import type { Unit } from './db';
+import { Icon } from './icons';
 import { useSessions, useSettings, type Ctx } from './ui';
 
 const when = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -15,17 +16,19 @@ export function Settings({ ctx, email, out }: { ctx: Ctx; email: string; out: ()
     return n === null ? null : n ? `Restored ${n} ${n === 1 ? 'entry' : 'entries'}.` : 'Everything in that backup is already here.';
   });
   return (
-    <>
+    <div className="cols"><div>
       <section className="card"><div className="head"><h2>Weight unit</h2><div className="units" role="group" aria-label="Weight unit">{(['kg', 'lb'] as Unit[]).map((u) => <button key={u} aria-pressed={u === s.unit} onClick={() => s.set({ unit: u })}>{u}</button>)}</div></div><p className="muted small">You can also switch a single exercise while you log it.</p></section>
+      <button className="card link" onClick={() => ctx.go({ intro: 1, step: 'hello' })}><div><h2>Go through the introduction again</h2><p className="muted small">Your answers are filled in. Nothing changes until the last screen.</p></div><Icon name="change" size={26} /></button>
       <section className="card"><h2>Backup</h2><p className="muted small">{last ? `Last backup from this device: ${when(last)}.` : 'No backup from this device yet.'} Your data already syncs to the cloud. A backup is your own extra copy.</p>
         <button className="primary" onClick={() => run(async () => ((await saveBackup(ctx.db, ctx.uid)) ? 'Backup saved.' : null))}>Save a backup</button>
         <button className="second" onClick={() => run(async () => { await give('gradus-workouts.csv', await setsCsv(ctx.db), 'text/csv'); return null; })}>Export workouts for Excel</button>
         <button className="quiet" onClick={() => file.current?.click()}>Restore from a backup</button>
         <input ref={file} type="file" accept=".json,application/json" hidden aria-label="Backup file" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void restore(f); }} />
         {msg && <p role="status" className={msg.bad ? 'bad' : ''}>{msg.text}</p>}</section>
+    </div><div>
       <Password email={email} />
       <section className="card"><p><span className="muted small">Logged in as</span><br />{email}</p><button className="quiet" onClick={out}>Log out</button></section>
-    </>
+    </div></div>
   );
 }
 

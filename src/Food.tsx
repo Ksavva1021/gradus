@@ -7,10 +7,12 @@ import { check, DEFAULT_SLOTS, isNumbered, portion, relabel, sameFood, search, s
 import { Icon } from './icons';
 import { advise, kcalOf, type Nutrition, type Target } from './nutrition';
 import { Scanner } from './Scanner';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { addDays } from './schedule';
-import { applies, dayId, dayPlan, type Days, type Meal, type MealLog } from './stats';
+import { applies, dayId, dayPlan, weekOf, type Days, type Meal, type MealLog } from './stats';
+import { styleOf } from './styles';
 import { num, ODD, odd, oddBig, today } from './training';
-import { Bar, Field, useAll, useOnce, useSettings, type Ctx } from './ui';
+import { Bar, Field, MacroRing, Pills, useAll, useOnce, useSettings, type Ctx } from './ui';
 
 const g = (x: number) => `${Math.round(x)} g`, n0 = (x: number) => Math.round(x).toLocaleString('en-GB');
 const byPlace = (a: { position: number }, b: { position: number }) => a.position - b.position;
@@ -42,14 +44,39 @@ export function useEating(ctx: Ctx, day: string) {
 
 export function MacroCard({ total, target, open }: { total: Target; target: Target | null; open?: () => void }) {
   const left = target ? target.kcal - total.kcal : 0, r = 46, c = 2 * Math.PI * r, part = target ? Math.min(1, total.kcal / target.kcal) : 0;
-  const body = <><span className="bigring"><svg width="116" height="116" viewBox="0 0 116 116" aria-hidden><circle cx="58" cy="58" r={r} fill="none" stroke="#ffffff1c" strokeWidth="11" />{part > 0 && <circle cx="58" cy="58" r={r} fill="none" stroke="#FF6F8C" strokeWidth="11" strokeLinecap="round" strokeDasharray={`${c * part} ${c}`} transform="rotate(-90 58 58)" />}</svg><span><b className="d">{n0(target ? Math.abs(left) : total.kcal)}</b><span className="small">{target ? (left >= 0 ? 'kcal left' : 'kcal over') : 'kcal'}</span></span></span>
+  const body = <><span className="bigring"><svg width="116" height="116" viewBox="0 0 116 116" aria-hidden><circle cx="58" cy="58" r={r} fill="none" stroke="#ffffff1c" strokeWidth="11" />{part > 0 && <circle cx="58" cy="58" r={r} fill="none" stroke="#3FE0B5" strokeWidth="11" strokeLinecap="round" strokeDasharray={`${c * part} ${c}`} transform="rotate(-90 58 58)" />}</svg><span><b className="d">{n0(target ? Math.abs(left) : total.kcal)}</b><span className="small">{target ? (left >= 0 ? 'kcal left' : 'kcal over') : 'kcal'}</span></span></span>
     <span className="bars">{([['Protein', 'protein', '#FFC44A'], ['Carbs', 'carbs', '#6FC3FF'], ['Fat', 'fat', '#B79BFF']] as const).map(([t, k, col]) => <span key={k}><span><b>{t}</b><span className="muted">{Math.round(total[k])}{target ? ` / ${g(target[k])}` : ' g'}</span></span><span className="meter"><i style={{ width: `${target?.[k] ? Math.min(100, (total[k] / target[k]) * 100) : 0}%`, background: col }} /></span></span>)}</span></>;
   return open ? <button className="card macro" onClick={open} aria-label={`Food: ${n0(total.kcal)}${target ? ` of ${n0(target.kcal)}` : ''} kcal`}>{body}</button> : <section className="card macro">{body}</section>;
 }
 
 const MODE = { plan: 'your meal plan', auto: 'your goal', manual: 'your own macros' };
-export function FoodPage({ ctx }: { ctx: Ctx }) {
-  const { db, saved, go } = ctx, now = today(), [day, setDay] = useState(now), e = useEating(ctx, day), before = useAll<MealLog>(db, 'meal_logs', addDays(day, -1)), review = useReviews(), once = useOnce();
+const PARTS = [['Diary', 'diary'], ['Meal plan', 'food'], ['My foods', 'apple'], ['Target', 'target']] as const;
+export type FoodPart = (typeof PARTS)[number][0];
+export function FoodPage({ ctx, at, pick }: { ctx: Ctx; at: FoodPart; pick: (p: FoodPart) => void }) {
+  const [day, setDay] = useState(today);
+  return <><Pills label="Food" items={PARTS} at={at} pick={pick} />{at === 'Diary' ? <Diary ctx={ctx} day={day} setDay={setDay} /> : at === 'Meal plan' ? <MealPlan ctx={ctx} inside /> : at === 'My foods' ? <MyFoods ctx={ctx} inside /> : <TargetPage ctx={ctx} />}</>;
+}
+/** The target on its own: what it is, where it comes from and how to change it. */
+function TargetPage({ ctx }: { ctx: Ctx }) {
+  const e = useEating(ctx, today()), { go } = ctx; if (!e) return null;
+  const mode = e.nutrition.mode ?? (e.meals.length ? 'plan' : null), style = styleOf(e.nutrition.style ?? 'fit'), two = (mode === 'manual' && !!e.nutrition.rest) || (mode !== 'auto' && e.meals.some((m) => m.days !== 'all'));
+  return <div className="cols"><div>
+    {e.target ? <section className="card"><div><h2>{two ? (e.train ? 'Training days' : 'Rest days') : 'Every day'}</h2><p className="muted small">From {mode ? MODE[mode] : 'your plan'}</p></div><MacroRing t={e.target} />{two && <div className="seg" role="group" aria-label="Kind of day">{[true, false].map((t) => <button key={String(t)} disabled={e.locked && t !== e.train} aria-pressed={t === e.train} onClick={() => e.setTrain(t)}>{t ? 'Training day' : 'Rest day'}</button>)}</div>}
+      <button className="primary" onClick={() => go({ food: 'targets' })}>Change my target</button></section> : <NoTarget ctx={ctx} />}
+  </div><div>
+    {mode === 'auto' && <button className="card link" onClick={() => go({ food: 'targets' })}><div><h2>How it’s worked out</h2><p className="muted small">Every step of the sum, with its source.</p></div><Icon name="list" size={26} /></button>}
+    <button className="card link" onClick={() => go({ food: 'styles' })}><div><h2>Eating styles explained</h2><p className="muted small">{mode === 'auto' && style ? `You follow ${style.name}. ` : ''}What the research says about each one.</p></div><Icon name="leaf" size={26} /></button>
+  </div></div>;
+}
+const NoTarget = ({ ctx }: { ctx: Ctx }) => <section className="card"><h2>Set your target</h2><p className="muted">Answer a few questions and Gradus suggests calories and macros, showing every step. Or type your own.</p><button className="primary" onClick={() => ctx.go({ food: 'targets' })}>Set my target</button></section>;
+/** The week around the day you're looking at. A ring means something was logged. */
+function DayRow({ ctx, day, pick }: { ctx: Ctx; day: string; pick: (d: string) => void }) {
+  const mon = weekOf(day), last = addDays(today(), 1), logs = useLiveQuery(async () => (await ctx.db.rows<MealLog>('meal_logs').where('day').between(mon, addDays(mon, 6), true, true).toArray()).filter((l) => !l.deleted), [ctx.db, mon]);
+  return <div className="daysrow" role="group" aria-label="Week">{Array.from({ length: 7 }, (_, i) => addDays(mon, i)).map((d) => { const at = new Date(`${d}T12:00:00Z`), kcal = logs?.filter((l) => l.day === d).reduce((t, l) => t + Number(l.kcal ?? 0), 0) ?? 0, say = (o: Intl.DateTimeFormatOptions) => at.toLocaleDateString('en-GB', { ...o, timeZone: 'UTC' });
+    return <button key={d} disabled={d > last} aria-pressed={d === day} className={kcal ? 'has' : ''} aria-label={`${say({ weekday: 'long', day: 'numeric', month: 'long' })}${kcal ? `, ${n0(kcal)} kcal` : ''}`} onClick={() => pick(d)}>{say({ weekday: 'short' })}<i>{Number(d.slice(8))}</i></button>; })}</div>;
+}
+function Diary({ ctx, day, setDay }: { ctx: Ctx; day: string; setDay: (d: string) => void }) {
+  const { db, saved, go } = ctx, now = today(), e = useEating(ctx, day), before = useAll<MealLog>(db, 'meal_logs', addDays(day, -1)), review = useReviews(), once = useOnce();
   if (!e || !before) return null;
   const eat = async (m: Meal, on: boolean) => { await db.save('meal_logs', { id: await dayId(m.id, day), day, meal_id: m.id, slot: m.slot, name: m.name, kcal: m.kcal, protein: m.protein, carbs: m.carbs ?? null, fat: m.fat ?? null, food_id: null, amount: null, unit: null, deleted: !on }); saved(); };
   const ids = new Set(e.slots.map((s) => s.id)), loose = e.menu.filter((m) => !ids.has(m.slot)), stray = e.logs.filter((l) => !e.menu.some((m) => m.id === l.meal_id) && !ids.has(l.slot ?? ''));
@@ -60,12 +87,13 @@ export function FoodPage({ ctx }: { ctx: Ctx }) {
     for (const x of l) await db.remove('meal_logs', x.id); await eat(m as unknown as Meal, true); });
   const row = (l: MealLog) => <button className="row tap slim" key={l.id} onClick={() => go({ food: 'add', slot: l.slot ?? '', day, log: l.id })}><div><b>{l.name}</b><span className="muted small">{[l.amount && `${l.amount} ${l.unit ?? 'g'}`, l.protein != null && `${Math.round(l.protein)} g protein`].filter(Boolean).join(', ')}</span></div><span className="side small"><b>{l.kcal != null ? `${n0(l.kcal)} kcal` : ''}</b></span></button>;
   const plan = (m: Meal, s?: Slot) => { const log = e.logs.find((l) => l.meal_id === m.id), on = !!log, { kcal, protein } = log ?? m, t = s && (m.name === s.name || /^[,:]/.test(m.name.slice(s.name.length))) && m.name.startsWith(s.name) ? m.name.slice(s.name.length).replace(/^[,:\s]+/, '') : m.name; return <button key={m.id} className="row tap tick" role="checkbox" aria-checked={on} aria-label={m.name} onClick={() => eat(m, !on)}><span className="check">{on && <Icon name="check" size={18} />}</span><div>{t && <b>{t[0].toUpperCase() + t.slice(1)}</b>}{m.detail && <span className={t ? 'muted small' : 'small'}>{m.detail}</span>}</div><span className="side small"><b>{kcal != null ? `${n0(kcal)} kcal` : ''}</b>{protein != null ? `${Math.round(protein)} g` : ''}</span></button>; };
-  const mode = e.nutrition.mode ?? (e.meals.length ? 'plan' : null), say = day === now ? 'Today' : day === addDays(now, -1) ? 'Yesterday' : new Date(`${day}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const say = day === now ? 'Today' : day === addDays(now, -1) ? 'Yesterday' : new Date(`${day}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short', timeZone: 'UTC' });
   return (
     <div className="cols foodcols"><div>
       <div className="daybar"><button className="round" aria-label="Day before" onClick={() => setDay(addDays(day, -1))}><Icon name="back" /></button><b>{say}</b><button className="round flip" aria-label="Day after" disabled={day >= addDays(now, 1)} onClick={() => setDay(addDays(day, 1))}><Icon name="back" /></button></div>
+      <DayRow ctx={ctx} day={day} pick={setDay} />
       <MacroCard total={e.total} target={e.target} />
-      {!e.target && <section className="card"><h2>Set your target</h2><p className="muted">Answer a few questions and Gradus suggests calories and macros, showing every step. Or type your own.</p><button className="primary" onClick={() => go({ food: 'targets' })}>Set my target</button></section>}
+      {!e.target && <NoTarget ctx={ctx} />}
       {review.list && review.list.length > 0 && <button className="card link" onClick={() => go({ food: 'review' })}><div><b>{review.list.length} {review.list.length === 1 ? 'food' : 'foods'} to review</b><p className="muted small">Sent in for the shared list.</p></div><Icon name="check" size={24} /></button>}
     </div><div>
       {e.meals.some((m) => m.days !== 'all') && <div className="seg big" role="group" aria-label="Menu">{[true, false].map((t) => <button key={String(t)} disabled={e.locked && t !== e.train} aria-pressed={t === e.train} onClick={() => e.setTrain(t)}>{t ? 'Training day' : 'Rest day'}</button>)}</div>}
@@ -76,11 +104,7 @@ export function FoodPage({ ctx }: { ctx: Ctx }) {
           <div className="acts"><button className="quiet" aria-label={`Add food to ${s.name}`} onClick={() => go({ food: 'add', slot: s.id, day })}><Icon name="plus" size={18} />Add food</button>
             {!mine.length && !e.logs.some((l) => l.slot === s.id) && old.length > 0 && <button className="quiet" onClick={() => copy(s.id)}>Same as the day before</button>}{mine.length > 0 && mine.every((l) => !l.meal_id) && <button className="quiet" onClick={() => keep(s, mine)}>Save to meal plan</button>}</div></section>); })}
       {stray.length > 0 && <section className="card slot"><h2>Other</h2>{stray.map(row)}</section>}
-    </div><div>
-      {e.target && <button className="card link" onClick={() => go({ food: 'targets' })}><div><b>Target: {n0(e.target.kcal)} kcal</b><p className="muted small">From {mode ? MODE[mode] : 'your plan'}. See how it’s worked out or change it.</p></div><Icon name="change" size={24} /></button>}
-      <div className="two gap"><button className="second" onClick={() => go({ food: 'plan' })}>Meal plan</button><button className="second" onClick={() => go({ food: 'mine' })}>My foods</button></div>
-      <button className="second" onClick={() => go({ food: 'styles' })}>Eating styles explained</button>
-      <button className="second" onClick={() => go({ food: 'slots' })}>Change breakfast, lunch, dinner…</button>
+      <button className="quiet" onClick={() => go({ food: 'slots' })}>Change breakfast, lunch, dinner…</button>
     </div></div>);
 }
 
@@ -168,13 +192,13 @@ function FoodForm({ ctx: { db, saved }, food, start, off, name, shared, done }: 
     <button className="primary" disabled={share && !empty && c.wait.length > 0}>Save food</button></form>;
 }
 const SHARE = { pending: 'Waiting for approval', approved: 'In the shared list', rejected: 'Not added to the shared list' };
-export function MyFoods({ ctx, open }: { ctx: Ctx; open?: string }) {
+export function MyFoods({ ctx, open, inside }: { ctx: Ctx; open?: string; inside?: boolean }) {
   const mine = useAll<Food>(ctx.db, 'foods'), shared = useAll<Food>(ctx.db, 'shared_foods'); if (!mine || !shared) return null;
   const setOpen = (step: string | null) => (step ? ctx.go({ food: 'mine', step }) : ctx.back());
   const all = shared.map(plainNum), f = open && open !== 'new' ? mine.find((x) => x.id === open) : undefined;
   if (open && (f || open === 'new')) return <><Bar title={f ? 'Edit food' : 'New food'} onBack={() => setOpen(null)} />{f?.reply && <p className="cue">{f.reply}</p>}<FoodForm ctx={ctx} food={f && plainNum(f)} shared={all.filter((x) => !f || f.share !== 'approved' || !sameFood(x, f))} done={() => setOpen(null)} />{f && <button className="quiet" onClick={async () => { if (!confirm(`Delete ${f.name}? Days you already logged stay.`)) return; await ctx.db.remove('foods', f.id); ctx.saved(); setOpen(null); }}>Delete food</button>}</>;
-  return <><Bar title="My foods" onBack={() => ctx.back()} /><p className="muted small">Only you see these, unless you send one to the shared list. That list has {all.length} foods now.</p><button className="second" onClick={() => setOpen('new')}><Icon name="plus" size={18} />Add a new food</button>
-    <section className="card">{!mine.length && <p className="muted">None yet.</p>}{mine.map(plainNum).sort((a, b) => a.name.localeCompare(b.name)).map((x) => <button className="row tap" key={x.id} onClick={() => setOpen(x.id)}><div><b>{x.name}</b><span className="muted small">{facts(x)}</span>{x.share && <span className={`small line ${x.share === 'rejected' ? 'bad' : x.share === 'approved' ? 'up' : 'was'}`}>{SHARE[x.share]}</span>}</div></button>)}</section></>;
+  return <>{!inside && <Bar title="My foods" onBack={() => ctx.back()} />}<div className="cols"><div><button className="second" onClick={() => setOpen('new')}><Icon name="plus" size={18} />Add a new food</button><p className="muted small">Only you see these, unless you send one to the shared list. That list has {all.length} foods now.</p></div><div>
+    <section className="card">{!mine.length && <p className="muted">None yet.</p>}{mine.map(plainNum).sort((a, b) => a.name.localeCompare(b.name)).map((x) => <button className="row tap" key={x.id} onClick={() => setOpen(x.id)}><div><b>{x.name}</b><span className="muted small">{facts(x)}</span>{x.share && <span className={`small line ${x.share === 'rejected' ? 'bad' : x.share === 'approved' ? 'up' : 'was'}`}>{SHARE[x.share]}</span>}</div></button>)}</section></div></div></>;
 }
 
 type Pending = FoodFacts & { id: string };
@@ -214,15 +238,15 @@ export function SlotsScreen({ ctx }: { ctx: Ctx }) {
 }
 
 const DAYS: [Days, string][] = [['all', 'Every day'], ['train', 'Training days'], ['rest', 'Rest days']];
-export function MealPlan({ ctx }: { ctx: Ctx }) {
+export function MealPlan({ ctx, inside }: { ctx: Ctx; inside?: boolean }) {
   const { db, saved, back } = ctx, meals = useAll<Meal>(db, 'meals'), s = useSettings(ctx), [open, setOpen] = useState<string | null>(null), once = useOnce(); if (!meals || !s.ready) return null;
   const slots = s.slots.length ? s.slots : DEFAULT_SLOTS, groups = DAYS.map(([k, t]) => [t, meals.filter((m) => m.days === k).sort(byPlace)] as const).filter(([, l]) => l.length), name = (id: string) => slots.find((x) => x.id === id)?.name;
   const save = (m: Meal | null, x: Partial<Meal>) => once(async () => { await db.save('meals', { ...(m ? { id: m.id } : { weekdays: [], position: Math.max(-1, ...meals.map((y) => y.position)) + 1 }), ...x }); saved(); setOpen(null); });
-  return <><Bar title="Meal plan" onBack={() => back()} /><p className="muted small">Meals you eat often. They show up each day, ready to tick off.</p>
+  return <>{!inside && <Bar title="Meal plan" onBack={() => back()} />}<div className="cols"><div><p className="muted small">Meals you eat often. They show up in your diary, ready to tick off.</p>
     {groups.map(([t, l]) => <section className="card" key={t}><div><h2>{t}</h2><p className="muted small">{facts(sumUp(l))}</p></div>{l.map((m) => <div key={m.id}><button className="row tap tick" aria-expanded={open === m.id} onClick={() => setOpen(open === m.id ? null : m.id)}><div><b>{m.name}</b><span className="muted small">{[name(m.slot), m.detail].filter(Boolean).join(': ')}</span></div><span className="side small"><b>{m.kcal != null ? n0(m.kcal) : '–'} kcal</b>{m.protein != null ? g(m.protein) : ''}</span></button>
       {open === m.id && <MealForm m={m} slots={slots} save={(x) => save(m, x)} del={async () => { if (!confirm(`Remove ${m.name}? Days you already ticked stay.`)) return; await db.remove('meals', m.id); saved(); setOpen(null); }} />}</div>)}</section>)}
-    {open === 'new' ? <section className="card"><MealForm slots={slots} save={(x) => save(null, x)} /><button className="quiet" onClick={() => setOpen(null)}>Cancel</button></section> : <button className="second" onClick={() => setOpen('new')}><Icon name="plus" size={18} />Add a meal</button>}
-    <p className="muted small">Tip: log a meal once from its foods, then tap “Save to meal plan”. The numbers get filled in for you.</p></>;
+    </div><div>{open === 'new' ? <section className="card"><MealForm slots={slots} save={(x) => save(null, x)} /><button className="quiet" onClick={() => setOpen(null)}>Cancel</button></section> : <button className="second" onClick={() => setOpen('new')}><Icon name="plus" size={18} />Add a meal</button>}
+    <p className="muted small">Tip: log a meal once from its foods, then tap “Save to meal plan”. The numbers get filled in for you.</p></div></div></>;
 }
 function MealForm({ m, slots, save, del }: { m?: Meal; slots: Slot[]; save: (x: Partial<Meal>) => void; del?: () => void }) {
   const s = (x?: number | null) => (x != null ? String(Number(x)) : ''), [f, set] = useState({ name: m?.name ?? '', detail: m?.detail ?? '', days: m?.days ?? ('all' as Days), slot: m?.slot ?? slots[0].id, kcal: s(m?.kcal), protein: s(m?.protein), carbs: s(m?.carbs), fat: s(m?.fat) }), v = (x: string, big = false) => (x.trim() ? Math.round(num(x, big)) : null), macros = { protein: v(f.protein), carbs: v(f.carbs), fat: v(f.fat) }, kcal = v(f.kcal, true) ?? (macros.protein || macros.carbs || macros.fat ? kcalOf({ protein: macros.protein ?? 0, carbs: macros.carbs ?? 0, fat: macros.fat ?? 0 }) : null);

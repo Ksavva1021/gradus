@@ -7,14 +7,24 @@ import { today } from './training';
 import { useAll, type Ctx } from './ui';
 
 const byPlace = (a: { position: number }, b: { position: number }) => a.position - b.position;
-/** On Today: a summary of the food page and the checklist, with yesterday's for anything forgotten. */
-export function Daily({ ctx, days, toFood }: { ctx: Ctx; days: Map<string, DayInfo>; toFood: () => void }) {
-  const { db, saved } = ctx, now = today(), [back, setBack] = useState(false), day = back ? shift(now, -1) : now, e = useEating(ctx, now), habits = useAll<Habit>(db, 'habits'), ticks = useAll<HabitLog>(db, 'habit_logs', day);
-  if (!e || !habits || !ticks) return null;
+/** How the food is going, on Today. */
+export function FoodToday({ ctx, toFood }: { ctx: Ctx; toFood: () => void }) {
+  const e = useEating(ctx, today()); if (!e) return null;
+  return <><div className="head"><h2>Food</h2><button className="quiet" onClick={toFood}>Log food</button></div><MacroCard total={e.total} target={e.target} open={toFood} /></>;
+}
+/** "2/3", or nothing when there is no checklist today. */
+export function useChecklistCount({ db }: Ctx, info?: DayInfo) {
+  const habits = useAll<Habit>(db, 'habits'), ticks = useAll<HabitLog>(db, 'habit_logs', today()), list = habits?.filter((h) => applies(h, dayPlan(info))) ?? [];
+  return list.length && ticks ? `${list.filter((h) => ticks.some((t) => t.habit_id === h.id)).length}/${list.length}` : undefined;
+}
+/** Today's checklist, with yesterday's for anything forgotten. Changing it happens right here too. */
+export function HabitsToday({ ctx, days }: { ctx: Ctx; days: Map<string, DayInfo> }) {
+  const { db, saved } = ctx, now = today(), [back, setBack] = useState(false), [change, setChange] = useState(false), day = back ? shift(now, -1) : now, habits = useAll<Habit>(db, 'habits'), ticks = useAll<HabitLog>(db, 'habit_logs', day);
+  if (!habits || !ticks) return null;
   const list = habits.filter((h) => applies(h, dayPlan(days.get(day)))).sort(byPlace), on = (h: Habit) => ticks.some((t) => t.habit_id === h.id);
   const tick = async (h: Habit, yes: boolean) => { await db.save('habit_logs', { id: await dayId(h.id, day), day, habit_id: h.id, deleted: !yes }); saved(); };
-  return <><div className="head"><h2>Food</h2><button className="quiet" onClick={toFood}>Log food</button></div><MacroCard total={e.total} target={e.target} open={toFood} />
-    {habits.length > 0 && <section className="card"><div className="head"><h2>{back ? 'Yesterday’s checklist' : 'Checklist'}</h2><button className="quiet" onClick={() => setBack(!back)}>{back ? 'Today' : 'Yesterday'}</button></div><span className="muted small">{list.filter(on).length} of {list.length} done</span>{list.map((h) => <Tick key={h.id} on={on(h)} name={h.name} detail={h.detail} set={(y) => tick(h, y)} />)}</section>}</>;
+  return <div className="cols"><div>
+    {habits.length > 0 && <section className="card"><div className="head"><h2>{back ? 'Yesterday’s checklist' : 'Checklist'}</h2><button className="quiet" onClick={() => setBack(!back)}>{back ? 'Today' : 'Yesterday'}</button></div><span className="muted small">{list.filter(on).length} of {list.length} done</span>{list.map((h) => <Tick key={h.id} on={on(h)} name={h.name} detail={h.detail} set={(y) => tick(h, y)} />)}<button className="second" aria-expanded={change} onClick={() => setChange(!change)}>{change ? 'Done' : 'Change the checklist'}</button></section>}</div><div>{(change || !habits.length) && <Checklist ctx={ctx} />}</div></div>;
 }
 const Tick = ({ on, name, detail, set }: { on: boolean; name: string; detail?: string | null; set: (on: boolean) => void }) => (
   <button className="row tap tick" role="checkbox" aria-checked={on} onClick={() => set(!on)}><span className="check">{on && <Icon name="check" size={18} />}</span><div><b>{name}</b>{detail && <span className="muted small">{detail}</span>}</div></button>);

@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from 'react';
-import { Checklist } from './Daily';
 import type { Exercise, Kind, Unit } from './db';
 import { Icon } from './icons';
 import { startSets } from './Train';
@@ -21,27 +20,26 @@ export function Plan({ ctx }: { ctx: Ctx }) {
     saved(); go({ workout: w.id }); // joins the cycle with its first exercise
   });
   return (
-    <>
-      <div className="head"><h2>Workouts</h2><button className="plus" aria-label="New workout" onClick={add}><Icon name="plus" /></button></div>
+    <div className="cols"><div>
+      <div className="head"><h2>Your workouts</h2><button className="plus" aria-label="New workout" onClick={add}><Icon name="plus" /></button></div>
       {!workouts.length && <section className="card"><p className="muted">None yet. Make one for each training day.</p></section>}
       <div className="grid">{workouts.map((w) => <button key={w.id} className="pic" style={{ backgroundImage: `linear-gradient(180deg,#0E101322 20%,#0E1013e6 90%),url(${heroFor(w)})` }} onClick={() => go({ workout: w.id })}><span className="d">{w.name}</span><span className="small">{count(w)} exercise{count(w) === 1 ? '' : 's'}</span></button>)}</div>
+    </div><div>
       {workouts.length > 0 && <section className="card"><div className="head"><h2>Your cycle</h2><button className="quiet" onClick={() => setEditing(!editing)}>{editing ? 'Done' : 'Edit'}</button></div>
         <p className="muted small">Repeats in this order. If you miss a day, the next workout waits for you. To change a single day, use the calendar.</p>
         {cycle.map((id, i) => { const name = workouts.find((w) => w.id === id)?.name ?? 'Rest'; return <div className="row slim" key={i}><span className={`n${id ? ' ok' : ''}`}>{i + 1}</span><div><b>{name}</b></div>{editing && <><Move name={name} i={i} n={cycle.length} on={(by) => set((c) => swap(c, i, by))} /><button className="quiet small" aria-label={`Remove ${name}, day ${i + 1}`} onClick={() => set((c) => c.filter((_, j) => j !== i))}>Remove</button></>}</div>; })}
         {editing && <div className="chips"><button onClick={() => set((c) => [...c, null])}>Add rest</button>{workouts.map((w) => <button key={w.id} onClick={() => set((c) => [...c, w.id])}>Add {w.name}</button>)}</div>}
       </section>}
-      <Checklist ctx={ctx} />
-      <Exercises ctx={ctx} list={exercises} unit={settings.unit} />
-    </>
+    </div></div>
   );
 }
 
-function Exercises({ ctx: { db, saved }, list, unit }: { ctx: Ctx; list: Exercise[]; unit: Unit }) {
-  const [open, setOpen] = useState<string | null>(null), once = useOnce(0);
+export function Exercises({ ctx }: { ctx: Ctx }) {
+  const { db, saved } = ctx, list = useExercises(db), { ready, unit } = useSettings(ctx), [open, setOpen] = useState<string | null>(null), once = useOnce(0);
+  if (!list || !ready) return null;
   const remove = async (x: Exercise) => { if (confirm(`Remove ${x.name}? Its past results stay stored, but it leaves your workouts.`)) { for (const w of await db.rows<Workout>('workouts').toArray()) if (!w.deleted && w.items.some((i) => i.exercise_id === x.id)) await db.change<Workout>('workouts', w.id, (now) => now ? { items: now.items.filter((i) => i.exercise_id !== x.id) } : null); await db.remove('exercises', x.id); saved(); } };
   return (
-    <>
-      <AddExercise db={db} done={saved} />
+    <div className="cols"><div><AddExercise db={db} done={saved} /></div><div>
       <section className="card"><h2>Your exercises</h2>
         {!list.length && <p className="muted">None yet. Add the ones you do most.</p>}
         {list.map((x) => { const k = KINDS.find((q) => q[0] === x.kind)!; return (
@@ -50,7 +48,7 @@ function Exercises({ ctx: { db, saved }, list, unit }: { ctx: Ctx; list: Exercis
               <Kinds value={x.kind} onPick={(kind) => once(async () => { if (kind === x.kind) return; await changeKind(db, x, kind, unit); saved(); })} /><p className="muted small">Changing the type keeps your past numbers.</p>
               <button className="quiet" onClick={() => remove(x)}>Remove exercise</button></div>}</div>); })}
       </section>
-    </>
+    </div></div>
   );
 }
 const Kinds = ({ value, onPick }: { value: Kind; onPick: (k: Kind) => void }) => <div className="kinds" role="group" aria-label="Type">{KINDS.map(([k, t]) => <button type="button" key={k} className={`kind ${k}`} aria-pressed={k === value} onClick={() => onPick(k)}><Icon name={k} />{t}</button>)}</div>;

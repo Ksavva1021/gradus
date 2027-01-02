@@ -3,13 +3,13 @@ import { useEffect, useRef, useState } from 'react';
 import type { Exercise, Unit } from './db';
 import type { Activity } from './body';
 import { ActivityRow, useDays, WeekStrip } from './Calendar';
-import { Daily } from './Daily';
+import { FoodToday, HabitsToday, useChecklistCount } from './Daily';
 import { Icon } from './icons';
 import { addDays, nextPlanned } from './schedule';
-import { Targets } from './Targets';
+import { Targets, useTargetCount } from './Targets';
 import { dayId, short } from './stats';
 import { describe, fromKg, lastTime, minutes, num, odd, SET_NAME, today, toKg, type PlanItem, type PlanSet, type Session, type SetRow, type Workout } from './training';
-import { Badge, Bar, Hero, heroFor, Quote, range, summary, useAll, useExercises, useOnce, useSettings, useWorkouts, type Ctx } from './ui';
+import { Badge, Bar, Hero, heroFor, Pills, Quote, range, summary, useAll, useExercises, useOnce, useSettings, useWorkouts, type Ctx } from './ui';
 import doneImg from './img/done.jpg';
 
 const PLAIN: PlanSet = { t: 'work', lo: 8, hi: 12 };
@@ -23,21 +23,23 @@ async function start({ db, saved, go }: Ctx, w: Workout) {
   saved(); go({ session: s.id });
 }
 
-export function Today({ ctx, toPlan, toFood, openDay }: { ctx: Ctx; toPlan: () => void; toFood: () => void; openDay: (day: string) => void }) {
+export type TodayPart = 'Workout' | 'Targets' | 'Checklist';
+export function Today({ ctx, top, at, pick, toPlan, toFood, openDay }: { ctx: Ctx; top: React.ReactNode; at: TodayPart; pick: (p: TodayPart) => void; toPlan: () => void; toFood: () => void; openDay: (day: string) => void }) {
   const { db, go } = ctx, now = today(), d = useDays(ctx, addDays(now, -1), addDays(now, 21)), exercises = useExercises(db), acts = useAll<Activity>(db, 'activities');
   const [picked, setPicked] = useState<string | null>(null), [choosing, setChoosing] = useState(false);
-  const once = useOnce();
+  const once = useOnce(), ticked = useChecklistCount(ctx, d?.days.get(now)), reached = useTargetCount(ctx, now, d?.days.get(now));
   if (!d || !exercises || !acts) return null;
-  const { workouts, sessions } = d, info = d.days.get(now)!, moved = acts.filter((a) => a.day === now), extra = <>
-    <Targets ctx={ctx} day={now} info={info} />
-    <section className="card">{moved.map((a) => <ActivityRow key={a.id} a={a} open={() => go({ activity: a.id })} />)}<button className="second" onClick={() => go({ activity: 'new', day: now })}><Icon name="plus" size={18} />Add a run, walk or other activity</button></section></>;
+  const { workouts, sessions } = d, info = d.days.get(now)!, moved = acts.filter((a) => a.day === now), pills = <Pills label="Today" items={[['Workout', 'weight'], ['Targets', 'target', reached], ['Checklist', 'habits', ticked]]} at={at} pick={pick} />, extra = <section className="card">{moved.map((a) => <ActivityRow key={a.id} a={a} open={() => go({ activity: a.id })} />)}<button className="second" onClick={() => go({ activity: 'new', day: now })}><Icon name="plus" size={18} />Add a run, walk or other activity</button></section>;
+  if (at === 'Targets') return <>{pills}<div className="cols"><div><Targets ctx={ctx} day={now} info={info} /></div><div><FoodToday ctx={ctx} toFood={toFood} /></div></div></>;
+  if (at === 'Checklist') return <>{pills}<HabitsToday ctx={ctx} days={d.days} /></>;
   const open = sessions.filter((s) => !s.finished_at && !s.imported).sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
-  if (!workouts.length) return <div className="cols"><div>{open ? <Hero img={heroFor()} title={open.name}><button className="primary" onClick={() => go({ session: open.id })}>Continue workout</button></Hero> : <Hero img={heroFor()} title="Build your first workout"><button className="primary" onClick={toPlan}>Go to Workouts</button></Hero>}{extra}</div><div><Daily ctx={ctx} days={d.days} toFood={toFood} /><Quote /></div></div>;
+  if (!workouts.length) return <>{pills}{top}<div className="cols"><div>{open ? <Hero img={heroFor()} title={open.name}><button className="primary" onClick={() => go({ session: open.id })}>Continue workout</button></Hero> : <Hero img={heroFor()} title="Build your first workout"><button className="primary" onClick={toPlan}>Go to Workouts</button></Hero>}{extra}</div><div><Quote /></div></div></>;
   const next = nextPlanned(d.days, now), w = workouts.find((x) => x.id === (picked ?? open?.workout_id ?? next?.plan)) ?? workouts[0];
   const off = ['rest', 'injury', 'sick', 'away', 'skipped'].includes(info.label) && !picked && !open, isOpen = open && open.workout_id === w.id;
   const list = w.items.filter((i) => exercises.some((e) => e.id === i.exercise_id));
   return (
     <>
+      {pills}{top}
       <WeekStrip ctx={ctx} open={openDay} />
       <div className="cols"><div>
       {off
@@ -51,11 +53,10 @@ export function Today({ ctx, toPlan, toFood, openDay }: { ctx: Ctx; toPlan: () =
             {!open && workouts.length > 1 && <button className="ghost" aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>Do a different one</button>}
             {choosing && !open && <div className="chips blue">{workouts.map((x) => <button key={x.id} aria-pressed={x.id === w.id} onClick={() => { setPicked(x.id); setChoosing(false); }}>{x.name}</button>)}</div>}
           </Hero>}
-      {extra}
+      </div><div>
       {!off && <section className="card"><h2>Exercises</h2>{list.map((i, n) => { const e = exercises.find((x) => x.id === i.exercise_id); return e && (
         <div className="row" key={n}><Badge kind={e.kind} /><div><b>{e.name}</b><span className="muted small">{summary(i.sets, e.kind)}</span></div></div>); })}</section>}
-      </div><div>
-      <Daily ctx={ctx} days={d.days} toFood={toFood} />
+      {extra}
       <Quote />
       </div></div>
     </>

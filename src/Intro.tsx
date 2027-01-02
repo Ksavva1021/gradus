@@ -1,0 +1,95 @@
+import { useLiveQuery } from 'dexie-react-hooks';
+import { useEffect, useRef, useState } from 'react';
+import { bmi, log, type Reading, type Tracker } from './body';
+import { ageOf, usualWeight } from './Food';
+import { Icon, type IconName } from './icons';
+import mark from './img/mark.svg';
+import { ACTIVITY, advise, GOALS, PACES, type Goal, type Sex } from './nutrition';
+import { addProgram, PROGRAMS, programsFor, type Level, type Place } from './programs';
+import { dayId } from './stats';
+import { STYLES } from './styles';
+import { fromKg, today, toKg, type Workout } from './training';
+import { HEROES, MacroRing, Ruler, useAll, useOnce, useSettings, type Ctx } from './ui';
+
+interface Answers { born?: number; sex?: Sex; cm?: number; kg?: number; activity?: number; goal?: Goal; pace?: number; aim?: number | null; style?: string; place?: Place; days?: number; level?: Level; program?: string }
+type Step = 'hello' | 'born' | 'sex' | 'height' | 'weight' | 'activity' | 'goal' | 'pace' | 'aim' | 'style' | 'place' | 'days' | 'level' | 'program' | 'ready';
+const ABOUT: Partial<Record<Step, string>> = { born: 'About you', sex: 'About you', height: 'Your body', weight: 'Your body', activity: 'Your body', goal: 'Your goal', pace: 'Your goal', aim: 'Your goal', style: 'Your food', place: 'Your training', days: 'Your training', level: 'Your training', program: 'Your training' };
+const n0 = (x: number) => Math.round(x).toLocaleString('en-GB');
+const DRAFT = 'intro';
+
+/** One question per screen. Answers are kept on this device as you go, and only count once you finish. */
+export function Intro({ ctx, depth, step = 'hello' }: { ctx: Ctx; depth: number; step?: string }) {
+  const s = useSettings(ctx), read = useAll<Reading>(ctx.db, 'readings'), workouts = useAll<Workout>(ctx.db, 'workouts'), goals = useAll<Tracker>(ctx.db, 'trackers');
+  const kept = useLiveQuery(async () => ({ v: (await ctx.db.meta.get(DRAFT))?.value ?? null }), [ctx.db]);
+  if (!s.ready || !read || !workouts || !goals || !kept) return null;
+  return <Steps ctx={ctx} depth={depth} step={step as Step} s={s} read={read} train={!workouts.length} goal={goals.find((g) => g.key === 'weight')} kept={kept.v} />;
+}
+
+function Steps({ ctx, depth, step, s, read, train, goal, kept }: { ctx: Ctx; depth: number; step: Step; s: ReturnType<typeof useSettings>; read: Reading[]; train: boolean; goal?: Tracker; kept: string | null }) {
+  const n = s.nutrition, kg0 = usualWeight(read), once = useOnce(300);
+  const [a, setA] = useState<Answers>(() => { try { const x = kept && JSON.parse(kept); if (x && Date.now() - x.at < 864e5) return x.a; } catch { /* start over */ } return { born: n.born, sex: n.sex, cm: s.height ?? undefined, kg: kg0 ?? undefined, activity: n.activity, goal: n.goal, pace: n.pace, style: n.style ?? 'fit', aim: goal?.goal != null ? Number(goal.goal) : undefined }; });
+  const touched = useRef(false), put = (p: Partial<Answers>) => { touched.current = true; setA((x) => ({ ...x, ...p })); };
+  useEffect(() => { if (!touched.current) return; const t = setTimeout(() => void ctx.db.meta.put({ key: DRAFT, value: JSON.stringify({ at: Date.now(), a }) }), 250); return () => clearTimeout(t); }, [a]);
+
+  const age = a.born ? ageOf(a.born) : 0, minor = !!a.born && age < 18, moves = a.goal === 'lose' || a.goal === 'gain';
+  const list: Step[] = ['born', ...(minor ? [] : ['sex', 'height', 'weight', 'activity', 'goal', ...(a.goal !== 'keep' ? ['pace', 'aim'] : []), 'style'] as Step[]), ...(train ? ['place', 'days', 'level', 'program'] as Step[] : [])];
+  const at = list.indexOf(step), u = s.unit, show = (kg: number) => `${Number(fromKg(kg, u).toFixed(1))} ${u}`;
+  // The same average the target will follow later, so the number here is the number you get.
+  const usual = a.kg ? (kg0 && Math.abs(a.kg - kg0) < 0.05 ? kg0 : usualWeight([...read.filter((r) => r.metric === 'weight' && r.day !== today()), { metric: 'weight', day: today(), value: a.kg } as Reading]) ?? a.kg) : 0;
+  const plan = (p: Partial<Answers>) => { const x = { ...a, ...p }; if (!x.goal || !x.sex || !x.born || !x.activity || !x.kg || !x.cm) return null; const make = (kg: number) => advise({ goal: x.goal!, pace: x.pace ?? 0, sex: x.sex!, age, cm: x.cm!, kg, activity: x.activity!, style: x.style ?? 'fit' }); const typed = make(x.kg); return typed.stop ? typed : make(usual); };
+  const result = minor ? null : plan({}), perWeek = (r: ReturnType<typeof plan>) => (r?.target && r.maintenance ? Math.abs(r.maintenance - r.target.kcal) * 7 / 7700 : 0);
+  const weeks = a.aim && a.kg && perWeek(result) ? Math.ceil(Math.abs(a.aim - a.kg) / perWeek(result)) : 0;
+  const aimBad = a.aim && a.kg && a.cm ? (bmi(a.aim, a.cm) < 18.5 ? 'That weight is below the healthy range for your height. Please talk to a doctor or dietitian about it first.' : a.goal === 'lose' ? (a.aim >= a.kg ? 'To lose fat, pick something below today’s weight.' : '') : a.aim <= a.kg ? 'To gain, pick something above today’s weight.' : '') : '';
+  const fits = a.place ? programsFor(a.place, a.days ?? 3) : [], chosen = PROGRAMS.find((p) => p.key === a.program);
+  const stopAt = (g: Goal) => plan({ goal: g, pace: PACES[g][0]?.[0] ?? 0 })?.stop;
+
+  const ok: Record<Step, boolean> = { hello: true, born: !!a.born && age > 0 && age <= 100, sex: !!a.sex, height: !!a.cm && a.cm >= 120 && a.cm <= 230, weight: !!a.kg && a.kg >= 30, activity: !!a.activity, goal: !!a.goal && !stopAt(a.goal), pace: !!a.pace && !result?.stop, aim: a.aim === null || a.aim === undefined || !aimBad, style: !!a.style && !result?.stop, place: !!a.place, days: !!a.days, level: !!a.level, program: !!a.program, ready: true };
+  const to = (k: Step) => ctx.go({ intro: depth + 1, step: k }), next = () => to(step === 'hello' ? list[0] : list[at + 1] ?? 'ready');
+  const leave = async () => { touched.current = false; await ctx.db.meta.delete(DRAFT); ctx.saved(); if (depth) ctx.back(depth); };
+  const skip = () => once(async () => { await s.set((now) => ({ nutrition: { ...now.nutrition, skipped: true } })); await leave(); });
+  const finish = () => once(async () => {
+    if (train && chosen) await addProgram(ctx.db, ctx.uid, chosen, a.level ?? 'new');
+    if (result?.target) {
+      if (a.kg && (!kg0 || Math.abs(a.kg - kg0) >= 0.05)) await log(ctx, 'weight', today(), Math.round(a.kg * 10) / 10);
+      if (moves && a.aim && a.aim !== Number(goal?.goal ?? 0)) await ctx.db.save('trackers', { id: goal?.id ?? (await dayId(`${ctx.uid}:goal`, 'weight')), key: 'weight', name: null, unit: null, position: 0, goal: a.aim, goal_day: null, start: a.kg, deleted: false });
+      await s.set((now) => ({ height_cm: a.cm, nutrition: { ...now.nutrition, mode: 'auto', goal: a.goal, pace: a.pace, sex: a.sex, born: a.born, activity: a.activity, style: a.style, measured: null, split: null, skipped: undefined } }));
+    } else await s.set((now) => ({ nutrition: { ...now.nutrition, skipped: true } }));
+    await leave();
+  });
+
+  /** Big cards, two in a row. A tap chooses; Next goes on, so nobody gets moved along by accident. */
+  const cards = <T,>(l: [T, IconName, string, string][], v: T | undefined, pick: (x: T) => void, label: string) => <div className="picks" role="radiogroup" aria-label={label}>{l.map(([k, i, t, d]) => <button key={t} type="button" role="radio" aria-checked={k === v} onClick={() => pick(k)}><span className="chip"><Icon name={i} size={24} /></span><Tick on={k === v} /><b>{t}</b><span className="small muted">{d}</span></button>)}</div>;
+  const rows = <T,>(l: [T, IconName | null, string, string, string?][], v: T | undefined, pick: (x: T) => void, label: string) => <div className="picks rows" role="radiogroup" aria-label={label}>{l.map(([k, i, t, d, tag]) => <button key={t} type="button" role="radio" aria-checked={k === v} onClick={() => pick(k)}>{i && <span className="chip"><Icon name={i} size={22} /></span>}<span className="grow"><b>{t}{tag && <i className="mini">{tag}</i>}</b><span className="small muted">{d}</span></span><Tick on={k === v} /></button>)}</div>;
+  const ask = (title: string, why: string, body: React.ReactNode, extra?: React.ReactNode) => <div className="intro">
+    <div className="steps"><button type="button" className="round" aria-label="Back" onClick={() => ctx.back()}><Icon name="back" /></button><span className="bar-line" role="progressbar" aria-valuemin={1} aria-valuemax={list.length} aria-valuenow={at + 1} aria-label="Questions"><i style={{ width: `${((at + 1) / (list.length + 1)) * 100}%` }} /></span><span className="muted small">{at + 1} of {list.length}</span></div>
+    <div className="q"><span className="part">{ABOUT[step]}</span><h1>{title}</h1><p className="muted">{why}</p></div>{body}
+    <footer><button type="button" className="primary" disabled={!ok[step]} onClick={next}>Next<Icon name="next" size={20} /></button>{extra}</footer></div>;
+
+  if (step === 'born') return ask('What year were you born?', 'Your age changes how many calories you burn.', <><Ruler key="born" label="Year" unit="" value={a.born ?? null} start={1995} min={1930} max={new Date().getFullYear() - 10} step={1} set={(born) => put({ born })} done={() => ok.born && next()} />{minor && <p className="cue"><Icon name="note" />The calorie formulas are made for adults, so Gradus skips them for now. You can still use everything for training and for logging food. For a food target, ask a doctor or dietitian.</p>}</>);
+  if (step === 'sex') return ask('What’s your sex?', 'Men and women burn energy differently, so the formula needs it.', <>{cards<Sex>([['male', 'male', 'Male', ''], ['female', 'female', 'Female', '']], a.sex, (sex) => put({ sex }), 'Sex')}<button type="button" className="second" aria-pressed={a.sex === 'other'} onClick={() => put({ sex: 'other' })}>{a.sex === 'other' ? 'Using the middle of the two' : 'Rather not say'}</button></>);
+  if (step === 'height') return ask('How tall are you?', 'Part of the formula behind your daily calories.', <Ruler key="cm" label="Height" unit="cm" value={a.cm ?? null} start={a.sex === 'female' ? 165 : 178} min={120} max={230} step={1} set={(cm) => put({ cm })} done={() => ok.height && next()} />);
+  if (step === 'weight') return ask('What do you weigh today?', 'Your first weigh-in, so you can see it change.', <><Ruler key={`kg-${u}`} label="Weight" unit={u} value={a.kg ? Math.round(fromKg(a.kg, u) * 10) / 10 : null} start={u === 'kg' ? 75 : 165} min={u === 'kg' ? 30 : 70} max={u === 'kg' ? 250 : 550} step={0.1} set={(x) => put({ kg: toKg(x, u) })} done={() => ok.weight && next()} /><div className="seg" role="group" aria-label="Unit">{(['kg', 'lb'] as const).map((x) => <button type="button" key={x} aria-pressed={x === u} onClick={() => void s.set({ unit: x })}>{x === 'kg' ? 'Kilos' : 'Pounds'}</button>)}</div></>);
+  if (step === 'activity') return ask('How much do you move?', 'Count work, walking and training on a normal day.', rows(ACTIVITY.map(([v, t, d], i) => [v, (['level1', 'level2', 'level3', 'run'] as const)[i], t, d]), a.activity, (activity) => put({ activity }), 'Activity'));
+  if (step === 'goal') { const stop = a.goal && stopAt(a.goal); return ask('What’s your main goal?', 'You can change it whenever you like.', <>{rows<Goal>(GOALS.map(([k, t, d]) => [k, k, t, d]), a.goal, (g) => put({ goal: g, pace: a.goal === g && a.pace ? a.pace : PACES[g][g === 'lose' ? 1 : 0]?.[0] ?? 0, ...(g !== a.goal ? { aim: undefined } : {}) }), 'Goal')}{stop && <p className="cue" role="alert"><Icon name="note" />{stop}</p>}</>); }
+  if (step === 'pace') return ask('How fast?', a.goal === 'lose' ? 'Slower is easier to keep up, and keeps more muscle.' : 'Slower keeps fat gain down.', <>{rows(PACES[a.goal ?? 'keep'].map(([v, t]) => { const r = plan({ pace: v }); return [v, a.goal as IconName, t, r?.target ? `About ${perWeek(r).toFixed(1)} kg a week, ${n0(r.target.kcal)} kcal a day` : 'Not possible safely', (a.goal === 'lose' ? t === 'Steady' : t === 'Lean') ? 'Suggested' : undefined] as [number, IconName, string, string, string?]; }), a.pace, (pace) => put({ pace }), 'Pace')}{result?.stop && <p className="cue" role="alert"><Icon name="note" />{result.stop}</p>}</>);
+  if (step === 'aim') return ask('Do you have a goal weight?', 'It shows as a line on your weight chart.', <><Ruler key={`aim-${u}`} label="Goal weight" unit={u} value={a.aim ? Math.round(fromKg(a.aim, u) * 10) / 10 : null} start={Math.round(fromKg(a.kg ?? 75, u))} min={u === 'kg' ? 30 : 70} max={u === 'kg' ? 250 : 550} step={0.1} set={(x) => put({ aim: toKg(x, u) })} done={() => ok.aim && next()} />{aimBad ? <p className="cue" role="alert"><Icon name="note" />{aimBad}</p> : weeks > 0 && a.aim && <section className="card link"><div><b>{show(Math.abs(a.aim - a.kg!))} to go, about {weeks} {weeks === 1 ? 'week' : 'weeks'}</b><p className="muted small">An estimate at your pace. Real weeks go up and down.</p></div><Icon name={a.goal as IconName} size={26} /></section>}</>, <button type="button" className="quiet" onClick={() => { put({ aim: null }); next(); }}>I don’t have one</button>);
+  if (step === 'style') return ask('How do you like to eat?', 'This sets your protein, carbs and fat. The research behind each one is under Food.', rows(STYLES.filter((x) => ['fit', 'balanced', 'med', 'hiprot', 'hicarb', 'lowcarb'].includes(x.key) || x.key === a.style).map((x) => [x.key, null, x.name, x.split ? `${x.tag}. ${x.split.protein}% protein, ${x.split.carbs}% carbs, ${x.split.fat}% fat` : x.tag, x.key === 'fit' ? 'Suggested' : undefined]), a.style, (style) => put({ style }), 'Eating style'));
+  if (step === 'place') return ask('Where do you train?', 'So you only see plans you can do.', cards<Place>([['gym', 'weight', 'Gym', 'Weights and machines'], ['home', 'home', 'Home', 'Little or no equipment']], a.place, (place) => put({ place, program: undefined }), 'Place'));
+  if (step === 'days') return ask('How many days a week?', 'A plan you keep beats a perfect one you skip.', rows([[3, 'plan', '2 or 3 days', 'A good start, and enough to get stronger'], [4, 'plan', '4 days', 'More time for each muscle'], [5, 'plan', '5 or 6 days', 'If training is a big part of your week']], a.days, (days) => put({ days, program: undefined }), 'Days'));
+  if (step === 'level') return ask('How long have you trained?', 'It decides how many sets you start with.', rows<Level>([['new', 'level1', 'I’m new to it', 'Or back after a long break. 2 sets each'], ['some', 'level2', 'More than six months', '3 sets each'], ['lots', 'level3', 'Years', '3 sets each. Add more as you like']], a.level, (level) => put({ level }), 'Experience'));
+  if (step === 'program') return ask('Pick a plan to start with', 'It becomes yours. Change any exercise, set or day later.', <div className="programs" role="radiogroup" aria-label="Plan">{fits.map((p, i) => <button type="button" key={p.key} role="radio" aria-checked={a.program === p.key} className="pic" style={{ backgroundImage: `linear-gradient(180deg,#0E101340 10%,#0E1013f0 88%),url(${HEROES[p.img]})` }} onClick={() => put({ program: p.key })}>{i === 0 && <i className="mini">Fits your week</i>}<Tick on={a.program === p.key} /><span className="d">{p.name}</span><span className="small">{p.about}</span></button>)}
+      <button type="button" role="radio" aria-checked={a.program === 'own'} className="own" onClick={() => put({ program: 'own' })}><span className="grow"><b>I’ll make my own</b><span className="small muted">Start empty and add your workouts</span></span><Tick on={a.program === 'own'} /></button></div>);
+  if (step === 'ready') return <div className="intro"><div className="steps"><button type="button" className="round" aria-label="Back" onClick={() => ctx.back()}><Icon name="back" /></button><span className="bar-line"><i style={{ width: '100%' }} /></span></div>
+    <div className="q"><h1>{result?.target ? 'Your plan is ready' : 'You’re all set'}</h1></div>
+    {result?.target && <section className="card"><h2>Your daily target</h2><MacroRing t={result.target} /><p className="muted small">You burn about {n0(result.maintenance!)} kcal a day.{moves ? ` ${a.goal === 'lose' ? 'Minus' : 'Plus'} ${n0(Math.abs(result.maintenance! - result.target.kcal))} to ${a.goal === 'lose' ? 'lose fat' : 'gain muscle'}, rounded to ${n0(result.target.kcal)}.` : ''} Every step of the sum is under Food, Target.</p>{result.cautions?.map((x) => <p className="warn small" key={x}>{x}</p>)}</section>}
+    {result?.target && moves && a.aim && !aimBad && <section className="card link"><div><p className="muted small">Your goal</p><h2>{show(a.kg!)} to {show(a.aim)}</h2><p className="muted small">About {weeks} weeks at this pace</p></div><Icon name={a.goal as IconName} size={28} /></section>}
+    {train && a.program && <section className="card link"><div><p className="muted small">Your training</p><h2>{chosen?.name ?? 'Your own workouts'}</h2>{chosen && <p className="muted small">{chosen.workouts.map((w) => w[0]).join(', ')}</p>}</div><Icon name="weight" size={28} /></section>}
+    <p className="muted small">A starting point for healthy adults, not medical advice. If you’re pregnant, breastfeeding, or have a health condition or a history of an eating disorder, get your numbers and your training from a doctor or dietitian instead.</p>
+    <footer><button type="button" className="primary" onClick={finish}>Start using Gradus</button></footer></div>;
+  return <div className="intro hello">{depth > 0 && <div className="steps"><button type="button" className="round" aria-label="Back" onClick={() => ctx.back()}><Icon name="back" /></button></div>}
+    <div className="rings" aria-hidden><svg viewBox="0 0 240 240">{([[108, 0.72, 'var(--accent)', -60], [86, 0.58, 'var(--cardio)', -90], [64, 0.8, 'var(--level)', -120]] as const).map(([r, p, c, turn]) => <g key={r} fill="none" strokeWidth="11"><circle cx="120" cy="120" r={r} stroke="#ffffff10" /><circle cx="120" cy="120" r={r} stroke={c} strokeLinecap="round" strokeDasharray={`${2 * Math.PI * r * p} 999`} transform={`rotate(${turn} 120 120)`} /></g>)}</svg><img src={mark} alt="" /></div>
+    <div className="q center"><h1>Let’s build your plan</h1><p className="muted">About two minutes. Your answers are kept as you go.</p></div>
+    <section className="card">{([['target', 'cardio', 'Your calories and macros', 'From your body, your day and your goal'], ['weight', 'level', 'Workouts to start with', 'For your week, and yours to change'], ['progress', 'body', 'Charts that fill themselves', 'From what you log']] as [IconName, string, string, string][]).map(([i, k, t, d]) => <div className="row" key={t}><span className={`badge ${k}`}><Icon name={i} /></span><div><b>{t}</b><span className="muted small">{d}</span></div></div>)}</section>
+    <footer><button type="button" className="primary" onClick={next}>Get started<Icon name="next" size={20} /></button>{depth === 0 && <button type="button" className="quiet" onClick={skip}>Skip for now</button>}</footer></div>;
+}
+const Tick = ({ on }: { on: boolean }) => <span className="tickmark" aria-hidden>{on && <Icon name="check" size={16} />}</span>;

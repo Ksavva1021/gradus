@@ -22,7 +22,7 @@ export function Profile({ ctx }: { ctx: Ctx }) {
     return <button className={`tile ${cls}`} onClick={() => go({ metric: k })}><span>{d.name}</span><b className="d">{r ? <>{nice(shown(r.value, d, unit))} <small>{unitOf(d, unit)}</small></> : 'Add'}</b><span className="small">{r ? (diff != null ? `${signed(diff)} since ${short(o!.day)}` : short(r.day)) : 'Not recorded yet'}{r && g != null ? `, goal ${nice(shown(g, d, unit))}` : ''}</span></button>;
   };
   return (
-    <>
+    <div className="cols"><div>
       <div className="tiles">
         <Stat k="weight" cls="weight" /><Stat k="rhr" cls="kcal" />
         <div className="tile level"><span>BMI</span><b className="d">{w && h ? bmi(w.value, h) : '–'}</b><span className="small">{w && h ? '18.5–24.9 suits most adults' : 'Needs weight and height'}</span></div>
@@ -30,11 +30,17 @@ export function Profile({ ctx }: { ctx: Ctx }) {
         <Stat k="fat" cls="body" /><Stat k="sleep" cls="night" />
       </div>
       <p className="muted small">BMI can’t tell muscle from fat, so it often reads high for people who lift. Waist and how you feel say more.</p>
+    </div><div>
       <Height key={h ?? 0} value={h} save={(height_cm) => settings.set({ height_cm })} />
       <button className="card link" onClick={() => go({ metric: 'body' })}><div><h2>Body measurements</h2><p className="muted small">{DEFS.filter((d) => d.group === 'body' && latest(readings, d.key)).length || 'None'} of {DEFS.filter((d) => d.group === 'body').length} recorded. See where to put the tape.</p></div><Icon name="ruler" size={28} /></button>
-      <TargetForm t={settings.targets} save={(targets) => settings.set({ targets })} />
-    </>
+    </div></div>
   );
+}
+export function DailyTargets({ ctx, toFood }: { ctx: Ctx; toFood: () => void }) {
+  const s = useSettings(ctx); if (!s.ready) return null;
+  return <div className="cols"><div><TargetForm t={s.targets} save={(targets) => s.set({ targets })} /></div><div>
+    <button className="card link" onClick={toFood}><div><h2>Calories and macros</h2><p className="muted small">Your food target lives under Food, Target.</p></div><Icon name="food" size={26} /></button>
+    <button className="card link" onClick={() => ctx.go({ metric: 'weight' })}><div><h2>Goal weight</h2><p className="muted small">Set it with your weight chart. You can give any measurement a goal.</p></div><Icon name="target" size={26} /></button></div></div>;
 }
 function Height({ value, save }: { value: number | null; save: (n: number | null) => void }) {
   const [v, set] = useState(value ? String(value) : ''), n = num(v), bad = odd(v) || (!!v.trim() && (n < 50 || n > 260));
@@ -95,7 +101,7 @@ export function NewTracker({ ctx: { db, saved, go }, n }: { ctx: Ctx; n: number 
     <div className="two gap"><label>Name<input maxLength={60} value={name} placeholder="Wrist, VO2 max, mood" onChange={(e) => setName(e.target.value)} /></label><label>Unit<input maxLength={12} value={unit} placeholder="cm, 1–10" onChange={(e) => setUnit(e.target.value)} /></label></div><button className="primary" disabled={!name.trim()}>Start tracking</button><button type="button" className="quiet" onClick={() => setOpen(false)}>Cancel</button></form>;
 }
 
-export const colorOf = (d: Def) => (d.key === 'weight' ? '#4C82FA' : d.key === 'rhr' ? '#F0527A' : d.key === 'fat' ? '#E07020' : d.group === 'body' ? '#1FA988' : d.key === 'water' ? '#4C82FA' : d.key === 'steps' ? '#1FA988' : '#8B62F5');
+export const colorOf = (d: Def) => (d.key === 'weight' ? '#4C82FA' : d.key === 'rhr' ? '#F0527A' : d.key === 'fat' ? '#E07020' : d.group === 'body' ? '#1FA988' : d.key === 'water' ? '#4C82FA' : d.key === 'steps' ? '#D99A1E' : '#8B62F5');
 const SPANS: [string, number][] = [['1 month', 31], ['3 months', 92], ['1 year', 366], ['All', 36500]];
 export function MetricScreen({ ctx, k }: { ctx: Ctx; k: string }) {
   const b = useBody(ctx), [span, setSpan] = useState(1), [more, setMore] = useState(false); if (!b) return null;

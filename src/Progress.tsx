@@ -9,14 +9,14 @@ import { Icon } from './icons';
 import { colorOf, GoalBar, NewTracker, useBody } from './Profile';
 import { applies, dayPlan, metrics, shift, short, weekly, weekOf, weekTotals, type Habit, type HabitLog, type MealLog } from './stats';
 import { describe, fromKg, today, type Session, type SetRow } from './training';
-import { useAll, useExercises, useSettings, type Ctx } from './ui';
+import { Pills, useAll, useExercises, useSettings, type Ctx } from './ui';
 
-export const COLOR: Record<Kind, string> = { weight: '#4C82FA', level: '#8B62F5', body: '#E07020', cardio: '#1FA988' };
+export const COLOR: Record<Kind, string> = { weight: '#4C82FA', level: '#8B62F5', body: '#E07020', cardio: '#2FA8E0' };
 
-const PARTS = ['Training', 'Body', 'Daily'] as const;
-export function Progress({ ctx }: { ctx: Ctx }) {
-  const [part, setPart] = useState<(typeof PARTS)[number]>('Training');
-  return <><div className="seg big" role="group" aria-label="Kind of progress">{PARTS.map((p) => <button key={p} aria-pressed={p === part} onClick={() => setPart(p)}>{p}</button>)}</div>{part === 'Training' ? <Training ctx={ctx} /> : part === 'Body' ? <BodyProgress ctx={ctx} /> : <DailyProgress ctx={ctx} />}</>;
+const PARTS = [['Training', 'weight'], ['Body', 'ruler'], ['Daily', 'habits']] as const;
+export type ProgressPart = (typeof PARTS)[number][0];
+export function Progress({ ctx, at: part, pick }: { ctx: Ctx; at: ProgressPart; pick: (p: ProgressPart) => void }) {
+  return <><Pills label="Kind of progress" items={PARTS} at={part} pick={pick} />{part === 'Training' ? <Training ctx={ctx} /> : part === 'Body' ? <BodyProgress ctx={ctx} /> : <DailyProgress ctx={ctx} />}</>;
 }
 
 function Training({ ctx }: { ctx: Ctx }) {
@@ -100,7 +100,7 @@ function Spark({ v, color }: { v: number[]; color: string }) {
 }
 
 type DailyKey = 'steps' | 'cardio' | 'water' | 'kcal' | 'protein' | 'carbs' | 'fat';
-const DAILY: [DailyKey, string, string, string][] = [['steps', 'Steps', 'steps', '#1FA988'], ['cardio', 'Cardio', 'min', '#E07020'], ['water', 'Water', 'L', '#4C82FA'], ['kcal', 'Calories', 'kcal', '#F0527A'], ['protein', 'Protein', 'g', '#C98A12'], ['carbs', 'Carbs', 'g', '#4C82FA'], ['fat', 'Fat', 'g', '#8B62F5']];
+const DAILY: [DailyKey, string, string, string][] = [['steps', 'Steps', 'steps', '#D99A1E'], ['cardio', 'Cardio', 'min', '#2FA8E0'], ['water', 'Water', 'L', '#4C82FA'], ['kcal', 'Calories', 'kcal', '#F0527A'], ['protein', 'Protein', 'g', '#C98A12'], ['carbs', 'Carbs', 'g', '#4C82FA'], ['fat', 'Fat', 'g', '#8B62F5']];
 function DailyProgress({ ctx }: { ctx: Ctx }) {
   const { db } = ctx, now = today(), [n, setN] = useState(7), [key, setKey] = useState<DailyKey>('steps'), from = shift(now, 1 - n), week = shift(now, -6), d = useDays(ctx, week, now);
   const r = useLiveQuery(async () => {

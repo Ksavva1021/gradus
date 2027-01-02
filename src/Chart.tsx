@@ -34,7 +34,7 @@ export function Chart({ points, bars, unit, color, goal, name, note, height = 19
           {goal != null && <line x1={L} x2={w - 6} y1={y(goal)} y2={y(goal)} stroke="#F5F7FA" strokeWidth={1.5} strokeDasharray="4 4" />}
           {!bars && cur && <line x1={x(at)} x2={x(at)} y1={T} y2={T + ih} stroke="#ffffff40" />}
           {bars ? line.map(([i, v]) => v > 0 && <path key={i} fill={color} opacity={i === at || sel === null ? 1 : 0.5} d={(() => { const h = y(lo) - y(v), r = Math.min(4, h, bw / 2), l = x(i) - bw / 2; return `M${l} ${y(lo)}v${-(h - r)}q0 ${-r} ${r} ${-r}h${bw - 2 * r}q${r} 0 ${r} ${r}v${h - r}z`; })()} />)
-            : <><polyline fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" points={line.map(([i, v]) => `${x(i)},${y(v)}`).join(' ')} />{line.map(([i, v]) => <circle key={i} cx={x(i)} cy={y(v)} r={i === at ? 6 : 4} fill={color} stroke="#181B20" strokeWidth={2} />)}</>}
+            : <><polyline fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" points={line.map(([i, v]) => `${x(i)},${y(v)}`).join(' ')} />{line.map(([i, v]) => <circle key={i} cx={x(i)} cy={y(v)} r={i === at ? 6 : 4} fill={color} stroke="#1A1D24" strokeWidth={2} />)}</>}
           {points.map((p, i) => labels.has(i) && <text key={i} x={Math.max(20, Math.min(x(i), w - 20))} y={height - 6} textAnchor="middle" className={i === at ? 'on' : ''}>{p.label}</text>)}
           {points.map((p, i) => <rect key={i} x={from(i)} y={0} width={Math.max(0, to(i) - from(i))} height={height} fill="transparent" tabIndex={0} role="button" aria-label={`${p.long}: ${p.value == null ? 'no data' : `${show(p.value)} ${unit}`}`} onPointerEnter={() => setSel(i)} onClick={() => setSel(i)} onFocus={() => setSel(i)} />)}
         </svg>

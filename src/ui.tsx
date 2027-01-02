@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Exercise, GradusDB, Kind, Row, TableName, Unit } from './db';
-import { Icon } from './icons';
+import { Icon, type IconName } from './icons';
 import { QUOTES } from './quotes';
 import { withCycle } from './schedule';
 import { SET_NAME, today, type PlanSet, type Session, type Settings, type Workout } from './training';
@@ -9,7 +9,7 @@ import hero1 from './img/hero1.jpg'; import hero2 from './img/hero2.jpg'; import
 
 export interface Ctx { db: GradusDB; uid: string; saved: () => void; go: (v: View, replace?: boolean) => void; back: (steps?: number) => void }
 /** The tab, and what is open on top of it. `step` is a page inside that, like the amount of a food. Kept in the browser history, so the back gesture works and a reload returns to the same set. */
-export interface View { tab?: string; step?: string; session?: string; exercise?: string; done?: boolean; workout?: string; activity?: string; day?: string; metric?: string; food?: string; slot?: string; log?: string }
+export interface View { intro?: number; tab?: string; step?: string; session?: string; exercise?: string; done?: boolean; workout?: string; activity?: string; day?: string; metric?: string; food?: string; slot?: string; log?: string }
 const same = (a: View, b: View) => JSON.stringify(a) === JSON.stringify(b);
 export function useView() {
   const [view, set] = useState<View>(() => history.state?.view ?? {}), cur = useRef(view), y = useRef(0), moving = useRef(-1e4), toTop = useRef(false);
@@ -104,6 +104,34 @@ export function summary(sets: PlanSet[], kind: Kind = 'weight') {
   return out.map(({ s, n }) => `${n} ${kind === 'cardio' ? (n > 1 ? 'rounds' : 'round') : SET_NAME[s.t].toLowerCase()}${kind !== 'cardio' && n > 1 ? 's' : ''}, ${range(s)}${kind === 'cardio' ? ' min' : ''}`).join(' + ');
 }
 export const range = (s: PlanSet) => (s.lo === s.hi ? `${s.lo}` : `${s.lo}\u2060–\u2060${s.hi}`);
+
+/** The buttons under a tab's title. Each shows one part of it, with a count when there's something to do. */
+export const Pills = <T extends string>({ items, at, pick, label }: { items: readonly (readonly [T, IconName, string?])[]; at: T; pick: (k: T) => void; label: string }) => (
+  <div className={`pills${items.length > 3 ? ' four' : ''}`} role="group" aria-label={label}>{items.map(([k, i, n]) => <button key={k} aria-pressed={k === at} onClick={() => pick(k)}><Icon name={i} size={17} /><span>{k}</span>{n && <b>{n}</b>}</button>)}</div>);
+
+export const MACROS = [['protein', 'Protein', '#FFC44A', 4], ['carbs', 'Carbs', '#6FC3FF', 4], ['fat', 'Fat', '#B79BFF', 9]] as const;
+/** Calories in the middle, and how much of them comes from each macro around it. */
+export function MacroRing({ t }: { t: { kcal: number; protein: number; carbs: number; fat: number } }) {
+  const r = 62, c = 2 * Math.PI * r, all = MACROS.reduce((x, [k, , , g]) => x + t[k] * g, 0) || 1, gap = 9; let at = 0;
+  return <div className="macroring"><span className="bigring"><svg width="148" height="148" viewBox="0 0 148 148" aria-hidden>{MACROS.map(([k, , col, g]) => { const part = (t[k] * g) / all, from = at; at += part; return part > 0.01 && <circle key={k} cx="74" cy="74" r={r} fill="none" stroke={col} strokeWidth="11" strokeLinecap="round" strokeDasharray={`${Math.max(0.1, c * part - gap - 8)} ${c}`} transform={`rotate(${-90 + from * 360 + ((gap + 8) / 2 / c) * 360} 74 74)`} />; })}</svg><span><b className="d">{Math.round(t.kcal).toLocaleString('en-GB')}</b><span className="small">kcal a day</span></span></span>
+    <div>{MACROS.map(([k, n, col]) => <p key={k}><span className="small muted"><i style={{ background: col }} />{n}</span><b className="d">{Math.round(t[k])} <small>g</small></b></p>)}</div></div>;
+}
+
+/** A big number with a ruler under it: drag it, tap plus and minus, or type. */
+export function Ruler({ value, start, set, min, max, step, unit, label, done }: { value: number | null; start: number; set: (v: number) => void; min: number; max: number; step: number; unit: string; label: string; done?: () => void }) {
+  const PX = 11, box = useRef<HTMLDivElement>(null), mine = useRef(false), [text, setText] = useState<string | null>(null), at = value ?? start;
+  const fit = (v: number) => Math.min(max, Math.max(min, Math.round(v / step) / Math.round(1 / step))), put = (v: number) => { mine.current = false; set(fit(v)); };
+  useLayoutEffect(() => { if (!mine.current && box.current) box.current.scrollLeft = (at - min) * PX; }, [at, min]);
+  const grab = () => { mine.current = true; }, by = step < 1 ? 0.5 : 1;
+  return <div className="ruler">
+    <div className="pick"><button type="button" className="round" aria-label={`Less ${label.toLowerCase()}`} onClick={() => put(at - by)}><Icon name="minus" /></button>
+      <label><span className="sr">{unit ? `${label}, ${unit}` : label}</span><input className="d" inputMode="decimal" enterKeyHint="done" placeholder="–" value={text ?? (value === null ? '' : value.toLocaleString('en-GB', { minimumFractionDigits: step < 1 ? 1 : 0, useGrouping: false }))} style={{ width: `${Math.max(2, (text ?? String(value ?? '')).length || 2) + (step < 1 && text === null && value !== null && Number.isInteger(value) ? 2 : 0)}ch` }}
+        onFocus={(e) => { setText(value === null ? '' : String(value)); const t = e.target; setTimeout(() => t.select(), 0); }} onChange={(e) => { const x = e.target.value.replace(/[^0-9.,]/g, '').slice(0, 6), n = Number(x.replace(',', '.')); setText(x); if (x && n >= min && n <= max) put(n); }} onBlur={() => setText(null)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); done?.(); } }} /><small>{unit}</small></label>
+      <button type="button" className="round" aria-label={`More ${label.toLowerCase()}`} onClick={() => put(at + by)}><Icon name="plus" /></button></div>
+    <div className="track" ref={box} aria-hidden onPointerDown={grab} onTouchStart={grab} onWheel={grab} onScroll={(e) => { if (mine.current) set(fit(min + e.currentTarget.scrollLeft / PX)); }}>
+      <div style={{ width: (max - min) * PX }}>{Array.from({ length: Math.floor((max - min) / 5) + 1 }, (_, i) => min + i * 5).map((n) => <span key={n} style={{ left: (n - min) * PX }}>{n}</span>)}</div></div>
+    <p className="muted small center">Drag the ruler, or tap the number to type it</p></div>;
+}
 
 export function Quote() {
   const [i, setI] = useState(() => Math.floor(Math.random() * QUOTES.length));

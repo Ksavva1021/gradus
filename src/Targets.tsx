@@ -12,16 +12,27 @@ function Ring({ part, icon }: { part: number; icon: IconName }) {
   return <span className="ring"><svg width="56" height="56" viewBox="0 0 56 56" aria-hidden><circle cx="28" cy="28" r={r} fill="none" stroke="#ffffff1c" strokeWidth="6" />{p > 0 && <circle cx="28" cy="28" r={r} fill="none" stroke="currentColor" strokeWidth="6" strokeLinecap="round" strokeDasharray={`${c * p} ${c}`} transform="rotate(-90 28 28)" />}</svg><Icon name={p >= 1 ? 'check' : icon} size={20} /></span>;
 }
 
-/** Steps, cardio, workout and water for one day. */
-export function Targets({ ctx, day, info }: { ctx: Ctx; day: string; info?: DayInfo }) {
-  const { db, go } = ctx, s = useSettings(ctx), [open, setOpen] = useState<'steps' | 'water' | null>(null), [v, setV] = useState('');
+function useTotals({ db }: Ctx, day: string) {
   const d = useLiveQuery(async () => {
     const live = <T extends { deleted: boolean }>(l: T[]) => l.filter((x) => !x.deleted), on = (t: 'readings' | 'activities' | 'sessions') => db.rows(t).where('day').equals(day).toArray();
     const ses = live((await on('sessions')) as unknown as Session[]).filter((x) => !x.imported), sets = live(await db.rows<SetRow>('sets').where('session_id').anyOf(ses.map((x) => x.id)).toArray());
     return { read: live((await on('readings')) as unknown as Reading[]), acts: live((await on('activities')) as unknown as Activity[]), sets };
   }, [db, day]);
+  const val = (k: string) => Number(d?.read.find((r) => r.metric === k)?.value ?? 0);
+  return d && { steps: val('steps'), water: val('water'), cardio: cardioMinutes(d.acts, d.sets) };
+}
+/** "2/4": how many of the targets you set are reached. */
+export function useTargetCount(ctx: Ctx, day: string, info?: DayInfo) {
+  const d = useTotals(ctx, day), { targets: t } = useSettings(ctx); if (!d) return undefined;
+  const l = [t.steps && d.steps >= t.steps, t.cardio && d.cardio >= t.cardio, t.water && d.water >= t.water].filter((x) => typeof x === 'boolean');
+  if (isTraining(info) || info?.label === 'done') l.push(info?.label === 'done');
+  return l.length ? `${l.filter(Boolean).length}/${l.length}` : undefined;
+}
+/** Steps, cardio, workout and water for one day. */
+export function Targets({ ctx, day, info }: { ctx: Ctx; day: string; info?: DayInfo }) {
+  const { go } = ctx, s = useSettings(ctx), [open, setOpen] = useState<'steps' | 'water' | null>(null), [v, setV] = useState(''), d = useTotals(ctx, day);
   if (!d || !s.ready) return null;
-  const val = (k: string) => d.read.find((r) => r.metric === k)?.value ?? 0, steps = val('steps'), water = val('water'), cardio = cardioMinutes(d.acts, d.sets), t = s.targets;
+  const { steps, water, cardio } = d, t = s.targets;
   const done = info?.label === 'done', train = isTraining(info);
   const x = open === 'water' ? Math.round(num(v) * 1000) : Math.round(num(v, true)), bad = (open === 'water' ? odd(v) : oddBig(v)) ? ODD : open === 'water' && x > 20000 ? 'That’s in litres. For half a litre, type 0.5.' : open === 'steps' && x > 200000 ? 'That looks too high. Check the number.' : '';
   const save = (e: FormEvent) => { e.preventDefault(); if (bad) return; void log(ctx, open!, day, x > 0 ? x : null); setOpen(null); };
