@@ -16,7 +16,7 @@ const as = <T,>(user: string, f: (q: (s: string, p?: unknown[]) => Promise<any[]
 const remote = (user: string): Remote => ({
   push: (t, rows) => as(user, async (q) => {
     for (const r of rows) {
-      const k = Object.keys(r), v = k.map((c) => (r[c] && typeof r[c] === 'object' && (c === 'items' || c === 'cycle') ? JSON.stringify(r[c]) : r[c]));
+      const k = Object.keys(r), v = k.map((c) => (r[c] && typeof r[c] === 'object' && ['items', 'cycle', 'cycles', 'targets', 'nutrition', 'slots'].includes(c) ? JSON.stringify(r[c]) : r[c]));
       await q(`insert into ${t} (${k}) values (${k.map((_, i) => `$${i + 1}`)}) on conflict (id) do update set ${k.map((c) => `${c}=excluded.${c}`)}`, v);
     }
   }),
@@ -182,4 +182,51 @@ test('a backup brings back deleted and changed entries, keeps newer ones, and re
   await syncOnce(a, r); await syncOnce(pc, r);
   const at = async (id: string) => pc.rows('exercises').get(id);
   expect(await at(e.id)).toMatchObject({ deleted: false, name: 'Bench press' }); expect((await at(f.id))?.name).toBe('Row'); expect((await at(g.id))?.name).toBe('New');
+});
+
+test('targets: the sums are right, and unsafe ones are refused', async () => {
+  const { advise, kcalOf, measure } = await import('../src/nutrition'), { addDays } = await import('../src/schedule');
+  const me = { goal: 'keep' as const, pace: 0, sex: 'male' as const, age: 30, cm: 180, kg: 80, activity: 1.65 };
+  // 10×80 + 6.25×180 − 150 + 5 = 1780; ×1.65 = 2937
+  expect(advise(me).target).toEqual({ kcal: 2940, protein: 128, fat: 98, carbs: 387 }); expect(advise(me).lines[0].result).toBe('1,780 kcal');
+  expect(Math.abs(kcalOf(advise(me).target!) - 2940)).toBeLessThan(5);
+  expect(advise({ ...me, goal: 'lose', pace: 0.5 }).target).toMatchObject({ kcal: 2500, protein: 160 }); // 0.4 kg a week = 440 a day
+  expect(advise({ ...me, goal: 'gain', pace: 360 }).target).toMatchObject({ kcal: 3300, protein: 144 });
+  expect(advise({ ...me, goal: 'keep', measured: 2600 }).target!.kcal).toBe(2600);
+  const small = advise({ goal: 'lose', pace: 0.75, sex: 'female', age: 60, cm: 150, kg: 55, activity: 1.5 }); // 1022 × 1.5 = 1533, a cut of 25% would be 1,149
+  expect(small.target!.kcal).toBe(1200);
+  expect(advise({ ...me, kg: 130, goal: 'lose', pace: 0.5 }).target!.protein).toBe(194); // counted at BMI 30, not 260 g
+  for (const bad of [{ age: 16 }, { goal: 'lose' as const, kg: 58 }, { goal: 'lose' as const, kg: 63 }, { kg: 800 }]) { const a = advise({ ...me, ...bad }); expect(a.target).toBeUndefined(); expect(a.stop).toBeTruthy(); }
+  // Eating 2,400 while losing 0.5 kg a week means burning 2,400 + 550.
+  const day = (i: number) => addDays('2027-01-01', i), food = new Map(Array.from({ length: 30 }, (_, i) => [day(i), 2400])), w = Array.from({ length: 30 }, (_, i) => ({ day: day(i), kg: 80 - (i * 0.5) / 7 + (i % 2 ? 0.3 : -0.3) }));
+  expect(Math.abs(measure(food, w, day(29)).kcal! - 2950)).toBeLessThan(40); expect(measure(food, w, day(29)).perWeek).toBeCloseTo(-0.5, 1);
+  expect(measure(food, w.slice(0, 20), day(29)).kcal).toBeUndefined();
+});
+test('foods: checks, search, meal names and numbers', async () => {
+  const { check, search, relabel, DEFAULT_SLOTS, portion } = await import('../src/food');
+  const f = (o = {}) => ({ name: 'Oats', brand: null, basis: 'g' as const, kcal: 379, protein: 13.2, carbs: 57.6, fat: 6.5, fibre: 10.1, serving: null, serving_name: null, ...o });
+  expect(check(f())).toEqual({ stop: [], wait: [] }); expect(check(f({ kcal: 1586 })).stop).toHaveLength(1); expect(check(f({ carbs: 90 })).stop).toHaveLength(1);
+  expect(check(f({ kcal: 250 })).wait[0]).toContain('don’t match'); expect(check(f({ name: 'OATS ' }), [f()]).wait[0]).toContain('already');
+  const l = (await pg.query<any>('select * from shared_foods')).rows.map((x) => ({ ...x, ...Object.fromEntries(['kcal', 'protein', 'carbs', 'fat', 'fibre'].map((k) => [k, Number(x[k])])) }));
+  expect(l.length).toBeGreaterThan(100); for (const x of l) expect([x.name, check(x)]).toEqual([x.name, { stop: [], wait: [] }]);
+  expect(search(l, 'chick bre')[0].name).toContain('Chicken breast'); expect(search(l, 'rice')[0].name).toMatch(/^Rice/); expect(search(l, 'zzz')).toEqual([]);
+  expect(portion(f(), 50)).toEqual({ kcal: 190, protein: 6.6, carbs: 28.8, fat: 3.3 });
+  const nums = relabel(DEFAULT_SLOTS, 'numbers'); expect(nums.map((s) => s.name)).toEqual(['Meal 1', 'Pre-workout', 'Post-workout', 'Meal 2', 'Meal 3', 'Meal 4']); expect(nums.map((s) => s.id)).toEqual(DEFAULT_SLOTS.map((s) => s.id));
+  const five = Array.from({ length: 5 }, (_, i) => ({ id: `${i}`, name: `Meal ${i + 1}`, kind: 'main' as const })); expect(relabel(five, 'names').map((s) => s.name)).toEqual(['Breakfast', 'Snack 1', 'Lunch', 'Snack 2', 'Dinner']);
+});
+test('shared foods: private until the reviewer approves, and only the reviewer can', async () => {
+  const mine = device(), other = device(), r = remote(ME), fr = remote(FRIEND);
+  await pg.exec(`insert into admins values ('${ME}')`);
+  const food = { brand: 'Test', basis: 'g', kcal: 200, protein: 20, carbs: 20, fat: 4.4, fibre: 0, serving: 60, serving_name: 'bar', share: 'pending' };
+  const a = await other.save('foods', { ...food, name: 'Bar A' }), b = await other.save('foods', { ...food, name: 'Bar B' }); await other.save('foods', { ...food, name: 'Secret', share: null }); await syncOnce(other, fr);
+  await syncOnce(mine, r); expect(await mine.rows('foods').count()).toBe(0);
+  await expect(as(FRIEND, (q) => q('select * from pending_foods()'))).rejects.toThrow('not allowed'); await expect(as(FRIEND, (q) => q('select review_food($1, true)', [a.id]))).rejects.toThrow('not allowed');
+  await expect(as(FRIEND, (q) => q(`insert into shared_foods (id,name,kcal,protein,carbs,fat) values (gen_random_uuid(),'x',1,0,0,0)`))).rejects.toThrow('permission denied'); await expect(as(FRIEND, (q) => q(`insert into admins values ('${FRIEND}')`))).rejects.toThrow('permission denied');
+  const wait = await as(ME, (q) => q('select * from pending_foods()')); expect(wait.map((x) => x.name).sort()).toEqual(['Bar A', 'Bar B']); expect(Object.keys(wait[0])).not.toContain('user_id');
+  await as(ME, (q) => q('select review_food($1, true, $2)', [a.id, JSON.stringify({ name: 'Protein bar A' })])); await as(ME, (q) => q('select review_food($1, false, null, $2)', [b.id, 'No such product']));
+  await expect(as(ME, (q) => q('select review_food($1, true)', [a.id]))).rejects.toThrow('already reviewed');
+  await syncOnce(mine, r); await syncOnce(other, fr);
+  expect((await mine.rows('shared_foods').toArray()).filter((x) => x.source === 'member').map((x) => x.name)).toEqual(['Protein bar A']);
+  expect(await other.rows('foods').get(a.id)).toMatchObject({ share: 'approved' }); expect(await other.rows('foods').get(b.id)).toMatchObject({ share: 'rejected', reply: 'No such product' });
+  expect(await other.pending()).toBe(0);
 });

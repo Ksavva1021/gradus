@@ -20,14 +20,14 @@ async function start({ db, saved, go }: Ctx, w: Workout) {
   saved(); go({ session: s.id });
 }
 
-export function Today({ ctx, toPlan, openDay }: { ctx: Ctx; toPlan: () => void; openDay: (day: string) => void }) {
+export function Today({ ctx, toPlan, toFood, openDay }: { ctx: Ctx; toPlan: () => void; toFood: () => void; openDay: (day: string) => void }) {
   const { db, go } = ctx, now = today(), d = useDays(ctx, addDays(now, -1), addDays(now, 21)), exercises = useExercises(db), acts = useAll<Activity>(db, 'activities');
   const [picked, setPicked] = useState<string | null>(null), [choosing, setChoosing] = useState(false);
   if (!d || !exercises || !acts) return null;
   const { workouts, sessions } = d, info = d.days.get(now)!, moved = acts.filter((a) => a.day === now), extra = <>
     <Targets ctx={ctx} day={now} info={info} />
     <section className="card">{moved.map((a) => <ActivityRow key={a.id} a={a} open={() => go({ activity: a.id })} />)}<button className="second" onClick={() => go({ activity: 'new', day: now })}><Icon name="plus" size={18} />Add a run, walk or other activity</button></section></>;
-  if (!workouts.length) return <div className="cols"><div><Hero img={heroFor()} title="Build your first workout"><button className="primary" onClick={toPlan}>Go to Plan</button></Hero>{extra}</div><div><Daily ctx={ctx} days={d.days} /><Quote /></div></div>;
+  if (!workouts.length) return <div className="cols"><div><Hero img={heroFor()} title="Build your first workout"><button className="primary" onClick={toPlan}>Go to Workouts</button></Hero>{extra}</div><div><Daily ctx={ctx} days={d.days} toFood={toFood} /><Quote /></div></div>;
   const open = sessions.filter((s) => !s.finished_at && !s.imported).sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
   const next = nextPlanned(d.days, now), w = workouts.find((x) => x.id === (picked ?? open?.workout_id ?? next?.plan)) ?? workouts[0];
   const off = ['rest', 'injury', 'sick', 'away', 'skipped'].includes(info.label) && !picked && !open, isOpen = open && open.workout_id === w.id;
@@ -49,7 +49,7 @@ export function Today({ ctx, toPlan, openDay }: { ctx: Ctx; toPlan: () => void; 
       {!off && <section className="card"><h2>Exercises</h2>{w.items.map((i, n) => { const e = exercises.find((x) => x.id === i.exercise_id); return e && (
         <div className="row" key={n}><Badge kind={e.kind} /><div><b>{e.name}</b><span className="muted small">{summary(i.sets, e.kind)}</span></div></div>); })}</section>}
       </div><div>
-      <Daily ctx={ctx} days={d.days} />
+      <Daily ctx={ctx} days={d.days} toFood={toFood} />
       <Quote />
       </div></div>
     </>

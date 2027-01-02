@@ -13,3 +13,7 @@ No personal data is in this repository. The key in `.env` is Supabase's publisha
 ## Adding a friend
 
 In Supabase, go to Authentication, Users, Add user, Create new user. Type their email and a starting password, and keep "Auto Confirm User" on. Send them the app's address and that password; they can change it in Settings. Everyone sees only their own data.
+
+## Shared foods
+
+Foods people send in wait until a reviewer approves them (Food tab, "foods to review"). Reviewers are rows in the `admins` table, which the app can read only through `is_admin()` and nobody can change from the app.

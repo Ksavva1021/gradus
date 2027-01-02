@@ -3,8 +3,8 @@ import { addDays, isTraining, type DayInfo } from './schedule';
 import { fromKg, type Session, type SetRow, type Workout } from './training';
 
 export type Days = 'all' | 'train' | 'rest';
-export interface Meal extends Row { name: string; detail: string | null; days: Days; kcal: number | null; protein: number | null; position: number }
-export interface MealLog extends Row { day: string; meal_id: string | null; name: string; kcal: number | null; protein: number | null }
+export interface Meal extends Row { name: string; detail: string | null; days: Days; slot: string; kcal: number | null; protein: number | null; carbs?: number | null; fat?: number | null; position: number }
+export interface MealLog extends Row { day: string; meal_id: string | null; name: string; kcal: number | null; protein: number | null; carbs?: number | null; fat?: number | null; slot?: string | null; food_id?: string | null; amount?: number | null; unit?: string | null }
 export interface Habit extends Row { name: string; detail: string | null; days: Days; except_workout: string | null; position: number }
 export interface HabitLog extends Row { day: string; habit_id: string }
 

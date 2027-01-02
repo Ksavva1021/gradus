@@ -1,0 +1,202 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { sb } from './auth';
+import { latest, type Reading } from './body';
+import { useDays } from './Calendar';
+import { check, DEFAULT_SLOTS, portion, relabel, sameFood, search, sumUp, type Food, type FoodFacts, type Slot } from './food';
+import { Icon } from './icons';
+import { advise, kcalOf, type Nutrition, type Target } from './nutrition';
+import { addDays } from './schedule';
+import { applies, dayId, dayPlan, type Days, type Meal, type MealLog } from './stats';
+import { num, today } from './training';
+import { Bar, useAll, useSettings, type Ctx } from './ui';
+
+const g = (x: number) => `${Math.round(x)} g`, n0 = (x: number) => Math.round(x).toLocaleString('en-GB');
+const byPlace = (a: { position: number }, b: { position: number }) => a.position - b.position;
+const plainNum = (f: Food): Food => ({ ...f, kcal: Number(f.kcal), protein: Number(f.protein), carbs: Number(f.carbs), fat: Number(f.fat), fibre: f.fibre == null ? null : Number(f.fibre), serving: f.serving == null ? null : Number(f.serving) });
+const facts = (k: { kcal: number; protein: number; carbs: number; fat: number }) => `${n0(k.kcal)} kcal, ${Math.round(k.protein)} g protein, ${Math.round(k.carbs)} g carbs, ${Math.round(k.fat)} g fat`;
+
+/** Average of the last week of weigh-ins, so targets don't jump with one heavy dinner. */
+export function usualWeight(r: Reading[]) { const l = latest(r, 'weight'); if (!l) return null; const from = addDays(l.day, -6), w = r.filter((x) => x.metric === 'weight' && x.day >= from); return Math.round((w.reduce((t, x) => t + Number(x.value), 0) / w.length) * 10) / 10; }
+export const ageOf = (born?: number) => (born ? Number(today().slice(0, 4)) - born : 0);
+export function adviceFor(n: Nutrition, kg: number | null, cm: number | null) { return n.goal && n.sex && n.born && n.activity && kg && cm ? advise({ goal: n.goal, pace: n.pace ?? 0, sex: n.sex, age: ageOf(n.born), cm, kg, activity: n.activity, measured: n.measured }) : null; }
+export function targetFor(n: Nutrition, meals: Meal[], train: boolean, kg: number | null, cm: number | null): Target | null {
+  const mode = n.mode ?? (meals.length ? 'plan' : null);
+  if (mode === 'manual' && n.train) { const m = train ? n.train : n.rest ?? n.train; return { ...m, kcal: kcalOf(m) }; }
+  if (mode === 'auto') return adviceFor(n, kg, cm)?.target ?? null;
+  const s = sumUp(meals.filter((m) => applies(m, { train, workoutId: null }))); return mode === 'plan' && s.kcal ? s : null;
+}
+const KEY = 'gradus-menu:';
+/** Everything about eating on one day: the menu, what was eaten and the target. */
+export function useEating(ctx: Ctx, day: string) {
+  const d = useDays(ctx, day, day), meals = useAll<Meal>(ctx.db, 'meals'), logs = useAll<MealLog>(ctx.db, 'meal_logs', day), read = useAll<Reading>(ctx.db, 'readings');
+  const [, bump] = useState(0); if (!d || !meals || !logs || !read) return null;
+  let forced: string | null = null; try { forced = localStorage.getItem(KEY + day); } catch { /* falls back to the calendar */ }
+  // Once a meal from one menu is ticked, that menu stays for the day, on every device.
+  const eaten = logs.map((l) => meals.find((m) => m.id === l.meal_id)?.days).find((x) => x === 'train' || x === 'rest');
+  const train = eaten ? eaten === 'train' : forced ? forced === 'train' : dayPlan(d.days.get(day)).train, { nutrition, slots, height } = d.settings;
+  return { train, locked: !!eaten, setTrain: (t: boolean) => { try { localStorage.setItem(KEY + day, t ? 'train' : 'rest'); } catch { /* this screen only */ } bump((x) => x + 1); }, meals, logs, nutrition, slots: slots.length ? slots : DEFAULT_SLOTS,
+    menu: meals.filter((m) => applies(m, { train, workoutId: null })).sort(byPlace), total: sumUp(logs), target: targetFor(nutrition, meals, train, usualWeight(read), height) };
+}
+
+export function MacroCard({ total, target, open }: { total: Target; target: Target | null; open?: () => void }) {
+  const left = target ? target.kcal - total.kcal : 0, r = 46, c = 2 * Math.PI * r, part = target ? Math.min(1, total.kcal / target.kcal) : 0;
+  const body = <><span className="bigring"><svg width="116" height="116" viewBox="0 0 116 116" aria-hidden><circle cx="58" cy="58" r={r} fill="none" stroke="#ffffff1c" strokeWidth="11" />{part > 0 && <circle cx="58" cy="58" r={r} fill="none" stroke="#FF6F8C" strokeWidth="11" strokeLinecap="round" strokeDasharray={`${c * part} ${c}`} transform="rotate(-90 58 58)" />}</svg><span><b className="d">{n0(target ? Math.abs(left) : total.kcal)}</b><span className="small">{target ? (left >= 0 ? 'kcal left' : 'kcal over') : 'kcal'}</span></span></span>
+    <span className="bars">{([['Protein', 'protein', '#FFC44A'], ['Carbs', 'carbs', '#6FC3FF'], ['Fat', 'fat', '#B79BFF']] as const).map(([t, k, col]) => <span key={k}><span><b>{t}</b><span className="muted">{Math.round(total[k])}{target ? ` / ${g(target[k])}` : ' g'}</span></span><span className="meter"><i style={{ width: `${target?.[k] ? Math.min(100, (total[k] / target[k]) * 100) : 0}%`, background: col }} /></span></span>)}</span></>;
+  return open ? <button className="card macro" onClick={open} aria-label={`Food: ${n0(total.kcal)}${target ? ` of ${n0(target.kcal)}` : ''} kcal`}>{body}</button> : <section className="card macro">{body}</section>;
+}
+
+const MODE = { plan: 'your meal plan', auto: 'your goal', manual: 'your own macros' };
+export function FoodPage({ ctx }: { ctx: Ctx }) {
+  const { db, saved, go } = ctx, now = today(), [day, setDay] = useState(now), e = useEating(ctx, day), before = useAll<MealLog>(db, 'meal_logs', addDays(day, -1)), review = useReviews();
+  if (!e || !before) return null;
+  const eat = async (m: Meal, on: boolean) => { await db.save('meal_logs', { id: await dayId(m.id, day), day, meal_id: m.id, slot: m.slot, name: m.name, kcal: m.kcal, protein: m.protein, carbs: m.carbs ?? null, fat: m.fat ?? null, food_id: null, amount: null, unit: null, deleted: !on }); saved(); };
+  const ids = new Set(e.slots.map((s) => s.id)), loose = e.menu.filter((m) => !ids.has(m.slot)), stray = e.logs.filter((l) => !e.menu.some((m) => m.id === l.meal_id) && !ids.has(l.slot ?? ''));
+  const shown = e.slots.filter((s) => !s.when || s.when === (e.train ? 'train' : 'rest') || e.logs.some((l) => l.slot === s.id) || e.menu.some((m) => m.slot === s.id));
+  const copy = async (slot: string) => { for (const l of before.filter((x) => x.slot === slot && !x.meal_id)) await db.save('meal_logs', { day, meal_id: null, slot, name: l.name, kcal: l.kcal, protein: l.protein, carbs: l.carbs, fat: l.fat, food_id: l.food_id, amount: l.amount, unit: l.unit }); saved(); };
+  const keep = async (s: Slot, l: MealLog[]) => { const t = sumUp(l); const m = await db.save('meals', { name: l.length === 1 ? l[0].name : `${s.name}: ${l[0].name} and more`.slice(0, 80), detail: l.map((x) => `${x.amount ? `${x.amount} ${x.unit ?? 'g'} ` : ''}${x.name}`).join(', ').slice(0, 500), slot: s.id, weekdays: [], days: 'all', ...t, position: Math.max(-1, ...e.meals.map((x) => x.position)) + 1 });
+    // The new planned meal takes the place of the single foods, so today isn't counted twice.
+    for (const x of l) await db.remove('meal_logs', x.id); await eat(m as unknown as Meal, true); };
+  const row = (l: MealLog) => <button className="row tap slim" key={l.id} onClick={() => go({ food: 'add', slot: l.slot ?? '', day, log: l.id })}><div><b>{l.name}</b><span className="muted small">{[l.amount && `${l.amount} ${l.unit ?? 'g'}`, l.protein != null && `${Math.round(l.protein)} g protein`].filter(Boolean).join(', ')}</span></div><span className="side small"><b>{l.kcal != null ? `${n0(l.kcal)} kcal` : ''}</b></span></button>;
+  const plan = (m: Meal, s?: Slot) => { const on = e.logs.some((l) => l.meal_id === m.id), t = s && m.name.startsWith(s.name) ? m.name.slice(s.name.length).replace(/^[,:\s]+/, '') : m.name; return <button key={m.id} className="row tap tick" role="checkbox" aria-checked={on} aria-label={m.name} onClick={() => eat(m, !on)}><span className="check">{on && <Icon name="check" size={18} />}</span><div>{t && <b>{t[0].toUpperCase() + t.slice(1)}</b>}{m.detail && <span className={t ? 'muted small' : 'small'}>{m.detail}</span>}</div><span className="side small"><b>{m.kcal != null ? `${n0(m.kcal)} kcal` : ''}</b>{m.protein != null ? `${Math.round(m.protein)} g` : ''}</span></button>; };
+  const mode = e.nutrition.mode ?? (e.meals.length ? 'plan' : null), say = day === now ? 'Today' : day === addDays(now, -1) ? 'Yesterday' : new Date(`${day}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short', timeZone: 'UTC' });
+  return (
+    <div className="cols foodcols"><div>
+      <div className="daybar"><button className="round" aria-label="Day before" onClick={() => setDay(addDays(day, -1))}><Icon name="back" /></button><b>{say}</b><button className="round flip" aria-label="Day after" disabled={day >= addDays(now, 1)} onClick={() => setDay(addDays(day, 1))}><Icon name="back" /></button></div>
+      <MacroCard total={e.total} target={e.target} />
+      {!e.target && <section className="card"><h2>Set your target</h2><p className="muted">Answer a few questions and Gradus suggests calories and macros, showing every step. Or type your own.</p><button className="primary" onClick={() => go({ food: 'targets' })}>Set my target</button></section>}
+      {review.list && review.list.length > 0 && <button className="card link" onClick={() => go({ food: 'review' })}><div><b>{review.list.length} {review.list.length === 1 ? 'food' : 'foods'} to review</b><p className="muted small">Sent in for the shared list.</p></div><Icon name="check" size={24} /></button>}
+    </div><div>
+      {e.meals.some((m) => m.days !== 'all') && <div className="seg big" role="group" aria-label="Menu">{[true, false].map((t) => <button key={String(t)} disabled={e.locked && t !== e.train} aria-pressed={t === e.train} onClick={() => e.setTrain(t)}>{t ? 'Training day' : 'Rest day'}</button>)}</div>}
+      {loose.length > 0 && <section className="card"><h2>Planned meals</h2>{loose.map((m) => plan(m))}</section>}
+      {shown.map((s) => { const planned = e.menu.filter((m) => m.slot === s.id), mine = e.logs.filter((l) => l.slot === s.id && !planned.some((m) => m.id === l.meal_id)), t = sumUp(e.logs.filter((l) => l.slot === s.id)), old = before.filter((l) => l.slot === s.id && !l.meal_id); return (
+        <section className="card slot" key={s.id}><div className="head"><h2>{s.name}</h2>{t.kcal > 0 && <span className="muted small">{n0(t.kcal)} kcal</span>}</div>
+          {planned.map((m) => plan(m, s))}{mine.map(row)}
+          <div className="acts"><button className="quiet" aria-label={`Add food to ${s.name}`} onClick={() => go({ food: 'add', slot: s.id, day })}><Icon name="plus" size={18} />Add food</button>
+            {!mine.length && old.length > 0 && <button className="quiet" onClick={() => copy(s.id)}>Same as the day before</button>}{mine.length > 0 && mine.every((l) => !l.meal_id) && <button className="quiet" onClick={() => keep(s, mine)}>Save to meal plan</button>}</div></section>); })}
+      {stray.length > 0 && <section className="card slot"><h2>Other</h2>{stray.map(row)}</section>}
+    </div><div>
+      {e.target && <button className="card link" onClick={() => go({ food: 'targets' })}><div><b>Target: {n0(e.target.kcal)} kcal</b><p className="muted small">From {mode ? MODE[mode] : 'your plan'}. See how it’s worked out or change it.</p></div><Icon name="change" size={24} /></button>}
+      <div className="two gap"><button className="second" onClick={() => go({ food: 'plan' })}>Meal plan</button><button className="second" onClick={() => go({ food: 'mine' })}>My foods</button></div>
+      <button className="second" onClick={() => go({ food: 'slots' })}>Change breakfast, lunch, dinner…</button>
+    </div></div>);
+}
+
+/** Search, pick an amount, done. Also edits something already logged. */
+export function AddFood({ ctx, slot, day, log }: { ctx: Ctx; slot: string; day: string; log?: string }) {
+  const { db, saved, back, go } = ctx, mine = useAll<Food>(db, 'foods'), shared = useAll<Food>(db, 'shared_foods'), logs = useAll<MealLog>(db, 'meal_logs'), s = useSettings(ctx);
+  const [q, setQ] = useState(''), [from, setFrom] = useState<'all' | 'mine'>('all'), [pick, setPick] = useState<Food | null>(null), [making, setMaking] = useState(false), [quick, setQuick] = useState(false), [added, setAdded] = useState('');
+  if (!mine || !shared || !logs || !s.ready) return null;
+  const old = log ? logs.find((l) => l.id === log) : undefined, slots = s.slots.length ? s.slots : DEFAULT_SLOTS, name = slots.find((x) => x.id === slot)?.name ?? 'Food', every = [...mine, ...shared].map(plainNum);
+  const save = async (x: Partial<MealLog>, more = false) => { await db.save('meal_logs', { ...(old ? { id: old.id } : { meal_id: null }), day, slot: slot || null, ...x }); saved(); if (more) { setAdded(`${x.name} added to ${name}.`); setPick(null); setQ(''); } else back(); };
+  const remove = old && (async () => { await db.remove('meal_logs', old.id); saved(); back(); });
+  if (old) { const f = every.find((x) => x.id === old.food_id); return <><Bar title={old.name} sub={name} onBack={back} />{f && old.amount ? <Amount f={f} start={old} save={save} /> : <Quick start={old} save={save} />}<Move slots={slots} at={old.slot ?? ''} to={(id) => save({ slot: id })} /><button className="quiet" onClick={remove}>Remove from this day</button></>; }
+  if (pick) return <><Bar title={pick.name} sub={name} onBack={() => setPick(null)} /><Amount f={pick} last={[...logs].filter((l) => l.food_id === pick.id).sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0]} save={save} /></>;
+  if (making) return <><Bar title="New food" onBack={() => setMaking(false)} /><FoodForm ctx={ctx} name={q} shared={shared.map(plainNum)} done={(f) => { setMaking(false); setPick(plainNum(f)); }} /></>;
+  const recent = [...new Map([...logs].filter((l) => l.food_id).sort((a, b) => a.updated_at.localeCompare(b.updated_at)).map((l) => [l.food_id, l])).keys()].reverse().map((id) => every.find((f) => f.id === id)).filter((f): f is Food => !!f).slice(0, 12);
+  const pool = from === 'mine' ? mine.map(plainNum) : every, found = q.trim() ? search(pool, q) : from === 'mine' ? [...pool].sort((a, b) => a.name.localeCompare(b.name)) : recent.length ? recent : [...pool].sort((a, b) => a.name.localeCompare(b.name));
+  return <><Bar title={`Add to ${name}`} onBack={back} />
+    <input type="search" aria-label="Search foods" placeholder="Search foods" value={q} onChange={(x) => { setQ(x.target.value); setAdded(''); }} />
+    <div className="seg" role="group" aria-label="Where to look">{([['all', 'All foods'], ['mine', 'My foods']] as const).map(([k, t]) => <button key={k} aria-pressed={k === from} onClick={() => setFrom(k)}>{t}</button>)}</div>
+    {added && <p role="status" className="up">{added}</p>}
+    <section className="card">{!q.trim() && from === 'all' && recent.length > 0 && <h2>Recent</h2>}{!found.length && <p className="muted">{from === 'mine' && !q.trim() ? 'You haven’t added any foods yet.' : `Nothing called “${q.trim()}”. Add it once and it’s there next time.`}</p>}
+      {found.slice(0, 40).map((f) => <button className="row tap slim" key={f.id} onClick={() => setPick(f)}><div><b>{f.name}</b><span className="muted small">{[f.brand, `${Math.round(f.protein)} g protein`, mine.some((m) => m.id === f.id) ? 'yours' : ''].filter(Boolean).join(', ')}</span></div><span className="side small"><b>{n0(f.kcal)} kcal</b>per 100 {f.basis}</span></button>)}
+      {found.length > 40 && <p className="muted small">Type more to narrow it down.</p>}</section>
+    <button className="second" onClick={() => setMaking(true)}><Icon name="plus" size={18} />Add a new food</button>
+    {quick ? <Quick save={save} /> : <button className="quiet" onClick={() => setQuick(true)}>Just type calories and macros</button>}
+    {added && <button className="primary" onClick={() => go({})}>Done</button>}</>;
+}
+const Move = ({ slots, at, to }: { slots: Slot[]; at: string; to: (id: string) => void }) => <section className="card"><b className="small">Move to</b><div className="chips">{slots.map((s) => <button key={s.id} aria-pressed={s.id === at} onClick={() => s.id !== at && to(s.id)}>{s.name}</button>)}</div></section>;
+function Amount({ f, start, last, save }: { f: Food; start?: MealLog; last?: MealLog; save: (x: Partial<MealLog>, more?: boolean) => void }) {
+  const was = start ?? last, [by, setBy] = useState<'weight' | 'serving'>(!was && f.serving ? 'serving' : 'weight'), [v, set] = useState(was?.amount ? String(was.amount) : f.serving ? '1' : '100');
+  const amount = by === 'serving' ? num(v) * (f.serving ?? 0) : num(v), p = portion(f, amount), ok = amount > 0 && amount <= 10000, row = { name: f.name, food_id: f.id, amount: Math.round(amount * 10) / 10, unit: f.basis, ...p };
+  const flip = (k: 'weight' | 'serving') => { if (k === by) return; setBy(k); set(String(k === 'serving' ? Math.round((amount / f.serving!) * 100) / 100 || 1 : Math.round(amount * 10) / 10)); };
+  return <section className="card">{f.serving ? <div className="seg" role="group" aria-label="Measure by">{([['weight', f.basis === 'g' ? 'Grams' : 'Millilitres'], ['serving', `${f.serving_name || 'serving'}, ${f.serving} ${f.basis}`]] as const).map(([k, t]) => <button key={k} aria-pressed={k === by} onClick={() => flip(k)}>{t}</button>)}</div> : null}
+    <label>{by === 'serving' ? 'How many?' : `How much, ${f.basis}?`}<input inputMode="decimal" value={v} onFocus={(e) => e.target.select()} onChange={(e) => set(e.target.value)} /></label>
+    <div className="four">{([['kcal', n0(p.kcal)], ['protein', g(p.protein)], ['carbs', g(p.carbs)], ['fat', g(p.fat)]] as const).map(([t, x]) => <span key={t}><b>{x}</b><span className="muted small">{t}</span></span>)}</div>
+    {f.source === 'typical' && <p className="muted small">Typical values. If yours has a label, the label is more exact.</p>}
+    <button className="primary" disabled={!ok} onClick={() => save(row)}>{start ? 'Save' : 'Add'}</button>{!start && <button className="quiet" disabled={!ok} onClick={() => save(row, true)}>Add and pick another</button>}</section>;
+}
+function Quick({ start, save }: { start?: MealLog; save: (x: Partial<MealLog>) => void }) {
+  const s = (x?: number | null) => (x != null ? String(Number(x)) : ''), [f, set] = useState({ name: start?.name ?? '', kcal: s(start?.kcal), protein: s(start?.protein), carbs: s(start?.carbs), fat: s(start?.fat) }), v = (x: string, m = 1000) => (x.trim() ? Math.min(num(x), m) : null);
+  const m = { protein: v(f.protein), carbs: v(f.carbs), fat: v(f.fat) }, kcal = v(f.kcal, 9999) ?? (m.protein || m.carbs || m.fat ? kcalOf({ protein: m.protein ?? 0, carbs: m.carbs ?? 0, fat: m.fat ?? 0 }) : null);
+  return <form className="card" onSubmit={(e: FormEvent) => { e.preventDefault(); if (kcal != null) save({ name: f.name.trim() || 'Quick entry', kcal, ...m }); }}><label>What was it?<input maxLength={80} value={f.name} onChange={(e) => set({ ...f, name: e.target.value })} /></label><MacroInputs f={f} set={(x) => set({ ...f, ...x })} /><button className="primary" disabled={kcal == null}>{start ? 'Save' : 'Add'}</button></form>;
+}
+interface M4 { kcal: string; protein: string; carbs: string; fat: string }
+const MacroInputs = ({ f, set }: { f: M4; set: (x: Partial<M4>) => void }) => <div className="two gap">{([['kcal', 'Calories'], ['protein', 'Protein, g'], ['carbs', 'Carbs, g'], ['fat', 'Fat, g']] as const).map(([k, t]) => <label key={k}>{t}<input inputMode="decimal" value={f[k]} onChange={(e) => set({ [k]: e.target.value })} /></label>)}</div>;
+
+function FoodForm({ ctx: { db, saved }, food, name, shared, done }: { ctx: Ctx; food?: Food; name?: string; shared: FoodFacts[]; done: (f: Food) => void }) {
+  const s = (x?: number | null) => (x != null ? String(Number(x)) : ''), [f, set] = useState({ name: food?.name ?? name?.trim() ?? '', brand: food?.brand ?? '', basis: food?.basis ?? ('g' as 'g' | 'ml'), kcal: s(food?.kcal), protein: s(food?.protein), carbs: s(food?.carbs), fat: s(food?.fat), fibre: s(food?.fibre), serving: s(food?.serving), serving_name: food?.serving_name ?? '' });
+  const [per, setPer] = useState<'100' | 'serving'>('100'), [share, setShare] = useState(food?.share === 'pending'), [tried, setTried] = useState(false), size = num(f.serving), k = per === 'serving' && size ? 100 / size : 1, r = (x: string) => Math.round(num(x) * k * 10) / 10;
+  const facts: FoodFacts = { name: f.name.trim(), brand: f.brand.trim() || null, basis: f.basis, kcal: r(f.kcal), protein: r(f.protein), carbs: r(f.carbs), fat: r(f.fat), fibre: f.fibre.trim() ? r(f.fibre) : null, serving: size || null, serving_name: f.serving_name.trim() || null };
+  const c = check(facts, shared), empty = [f.kcal, f.protein, f.carbs, f.fat].some((x) => !x.trim()), stop = [...(empty ? ['Fill in calories, protein, carbs and fat. Use 0 if there is none.'] : []), ...(per === 'serving' && !size ? ['Type how big a serving is.'] : []), ...c.stop];
+  const submit = async (e: FormEvent) => { e.preventDefault(); setTried(true); if (stop.length || (share && c.wait.length)) return; const next = share ? 'pending' : food?.share === 'approved' ? 'approved' : null; done((await db.save('foods', { ...(food ? { id: food.id } : {}), ...facts, share: next, reply: null })) as Food); saved(); };
+  return <form className="card" onSubmit={submit}>
+    <label>Name<input maxLength={80} value={f.name} onChange={(e) => set({ ...f, name: e.target.value })} placeholder="Say if it’s raw or cooked" /></label><label>Brand (optional)<input maxLength={60} value={f.brand} onChange={(e) => set({ ...f, brand: e.target.value })} /></label>
+    <div className="seg" role="group" aria-label="Solid or liquid">{([['g', 'Food, in grams'], ['ml', 'Drink, in ml']] as const).map(([b, t]) => <button type="button" key={b} aria-pressed={b === f.basis} onClick={() => set({ ...f, basis: b })}>{t}</button>)}</div>
+    <div className="two gap"><label>One serving, {f.basis} (optional)<input inputMode="decimal" value={f.serving} onChange={(e) => set({ ...f, serving: e.target.value })} /></label><label>Called<input maxLength={40} value={f.serving_name} placeholder="slice, scoop, bar" onChange={(e) => set({ ...f, serving_name: e.target.value })} /></label></div>
+    <b className="small">The numbers below are for</b><div className="seg" role="group" aria-label="Numbers are for">{([['100', `100 ${f.basis}`], ['serving', 'One serving']] as const).map(([p, t]) => <button type="button" key={p} aria-pressed={p === per} onClick={() => setPer(p)}>{t}</button>)}</div>
+    <MacroInputs f={f} set={(x) => set({ ...f, ...x })} /><label>Fibre, g (optional)<input inputMode="decimal" value={f.fibre} onChange={(e) => set({ ...f, fibre: e.target.value })} /></label>
+    <button type="button" className="row tap tick" role="checkbox" aria-checked={share} onClick={() => setShare(!share)}><span className="check">{share && <Icon name="check" size={18} />}</span><div><b>Send it to the shared list</b><span className="muted small">Everyone can find it once it’s approved. Your name isn’t shown.</span></div></button>
+    {(tried || !empty) && [...(tried ? stop : c.stop)].map((x) => <p className="bad small" role="alert" key={x}>{x}</p>)}{!empty && c.wait.map((x) => <p className="was small" role="alert" key={x}>{x}{share ? ' Fix this before sharing, or keep the food to yourself.' : ''}</p>)}
+    <button className="primary" disabled={share && !empty && c.wait.length > 0}>Save food</button></form>;
+}
+const SHARE = { pending: 'Waiting for approval', approved: 'In the shared list', rejected: 'Not added to the shared list' };
+export function MyFoods({ ctx }: { ctx: Ctx }) {
+  const mine = useAll<Food>(ctx.db, 'foods'), shared = useAll<Food>(ctx.db, 'shared_foods'), [open, setOpen] = useState<string | null>(null); if (!mine || !shared) return null;
+  const all = shared.map(plainNum), f = open && open !== 'new' ? mine.find((x) => x.id === open) : undefined;
+  if (open) return <><Bar title={f ? 'Edit food' : 'New food'} onBack={() => setOpen(null)} />{f?.reply && <p className="cue">{f.reply}</p>}<FoodForm ctx={ctx} food={f && plainNum(f)} shared={all.filter((x) => !f || f.share !== 'approved' || !sameFood(x, f))} done={() => setOpen(null)} />{f && <button className="quiet" onClick={async () => { if (!confirm(`Delete ${f.name}? Days you already logged stay.`)) return; await ctx.db.remove('foods', f.id); ctx.saved(); setOpen(null); }}>Delete food</button>}</>;
+  return <><Bar title="My foods" onBack={ctx.back} /><p className="muted small">Only you see these, unless you send one to the shared list. That list has {all.length} foods now.</p><button className="second" onClick={() => setOpen('new')}><Icon name="plus" size={18} />Add a new food</button>
+    <section className="card">{!mine.length && <p className="muted">None yet.</p>}{mine.map(plainNum).sort((a, b) => a.name.localeCompare(b.name)).map((x) => <button className="row tap" key={x.id} onClick={() => setOpen(x.id)}><div><b>{x.name}</b><span className="muted small">{facts(x)}</span>{x.share && <span className={`small ${x.share === 'rejected' ? 'bad' : x.share === 'approved' ? 'up' : 'was'}`}>{SHARE[x.share]}</span>}</div></button>)}</section></>;
+}
+
+type Pending = FoodFacts & { id: string };
+/** Only the reviewer gets a list; the server refuses everyone else. */
+function useReviews() {
+  const [list, setList] = useState<Pending[] | null>(null);
+  const load = async () => { try { if (!navigator.onLine) return; const a = await sb.rpc('is_admin'); if (a.error || a.data !== true) return; const r = await sb.rpc('pending_foods'); if (!r.error && Array.isArray(r.data)) setList((r.data as Food[]).map(plainNum) as Pending[]); } catch { /* next time */ } };
+  useEffect(() => { void load(); }, []);
+  return { list, load };
+}
+export function Review({ ctx }: { ctx: Ctx }) {
+  const { list, load } = useReviews(), shared = useAll<Food>(ctx.db, 'shared_foods'); if (!shared) return null;
+  return <><Bar title="Foods to review" onBack={ctx.back} />{!list ? <p className="muted center">You need a connection to review foods.</p> : !list.length ? <p className="muted center">All done.</p> : list.map((f) => <ReviewOne key={f.id} f={f} shared={shared.map(plainNum)} same={list.filter((x) => x.id !== f.id && sameFood(x, f)).length} done={() => { void load(); ctx.saved(); }} />)}</>;
+}
+function ReviewOne({ f, shared, same, done }: { f: Pending; shared: Food[]; same: number; done: () => void }) {
+  const s = (x: number | null) => (x == null ? '' : String(x)), [v, set] = useState({ name: f.name, brand: f.brand ?? '', kcal: s(f.kcal), protein: s(f.protein), carbs: s(f.carbs), fat: s(f.fat) }), [no, setNo] = useState(false), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
+  const e: FoodFacts = { ...f, name: v.name.trim(), brand: v.brand.trim() || null, kcal: num(v.kcal), protein: num(v.protein), carbs: num(v.carbs), fat: num(v.fat) }, c = check(e, shared), close = search(shared, e.name.split(/[ ,]/)[0] ?? '').slice(0, 3);
+  const send = async (ok: boolean, answer: string | null) => { setBusy(true); const r = await sb.rpc('review_food', { food: f.id, ok, edited: ok ? e : null, answer }); setBusy(false); if (r.error) setErr(/already/.test(r.error.message) ? 'Someone already handled this one.' : 'That didn’t go through. Try again.'); else done(); };
+  return <section className="card"><label>Name<input maxLength={80} value={v.name} onChange={(x) => set({ ...v, name: x.target.value })} /></label><label>Brand<input maxLength={60} value={v.brand} onChange={(x) => set({ ...v, brand: x.target.value })} /></label><p className="muted small">Per 100 {f.basis}{f.serving ? `, one ${f.serving_name || 'serving'} is ${f.serving} ${f.basis}` : ''}</p><MacroInputs f={v} set={(x) => set({ ...v, ...x })} />
+    {[...c.stop, ...c.wait].map((x) => <p className="bad small" key={x}>{x}</p>)}{!c.stop.length && !c.wait.length && <p className="up small">Passed the automatic checks.</p>}{same > 0 && <p className="small was">{same} other {same === 1 ? 'person' : 'entry'} sent the same food.</p>}
+    {close.length > 0 && <div><b className="small">Close matches already there</b>{close.map((x) => <p className="muted small" key={x.id}>{x.name}: {facts(x)}</p>)}</div>}{err && <p className="bad small" role="alert">{err}</p>}
+    {no ? <><b className="small">Why not?</b><div className="chips">{['The numbers look wrong', 'It’s already in the list', 'The name isn’t clear enough', 'Not a real product'].map((x) => <button key={x} disabled={busy} onClick={() => send(false, x)}>{x}</button>)}</div><button className="quiet" onClick={() => setNo(false)}>Cancel</button></> : <div className="two gap"><button className="primary" disabled={busy || c.stop.length > 0} onClick={() => send(true, null)}>Approve</button><button className="second" disabled={busy} onClick={() => setNo(true)}>Decline</button></div>}</section>;
+}
+
+export function SlotsScreen({ ctx }: { ctx: Ctx }) {
+  const s = useSettings(ctx); if (!s.ready) return null;
+  const l = s.slots.length ? s.slots : DEFAULT_SLOTS, set = (slots: Slot[]) => s.set({ slots }), numbered = l.some((x) => /^Meal \d+$/.test(x.name)), swap = (i: number, by: number) => { const n = [...l]; [n[i], n[i + by]] = [n[i + by], n[i]]; void set(numbered ? relabel(n, 'numbers') : n); };
+  const add = (name: string, kind: Slot['kind'], when?: Slot['when']) => set([...l, { id: crypto.randomUUID(), name, kind, ...(when ? { when } : {}) }]), next = () => l.filter((x) => x.kind === 'main' || x.kind === 'snack').length + 1;
+  return <><Bar title="Your meals" onBack={ctx.back} /><div className="seg big" role="group" aria-label="Name meals by">{([['names', 'Breakfast, lunch…'], ['numbers', 'Meal 1, 2, 3…']] as const).map(([k, t]) => <button key={k} aria-pressed={(k === 'numbers') === numbered} onClick={() => set(relabel(l, k))}>{t}</button>)}</div><p className="muted small">Switch whenever you like. Everything you’ve logged stays where it is.</p>
+    <section className="card">{l.map((x, i) => <div key={x.id} className="slotrow"><input aria-label={`Name of meal ${i + 1}`} key={x.name} defaultValue={x.name} maxLength={40} onBlur={(e) => { const n = e.target.value.trim(); if (n && n !== x.name) void set(l.map((y) => (y.id === x.id ? { ...y, name: n } : y))); else e.target.value = x.name; }} />
+      <span className="move"><button aria-label={`Move ${x.name} up`} disabled={!i} onClick={() => swap(i, -1)}><Icon name="up" size={18} /></button><button aria-label={`Move ${x.name} down`} disabled={i === l.length - 1} onClick={() => swap(i, 1)}><Icon name="down" size={18} /></button><button aria-label={`Remove ${x.name}`} disabled={l.length === 1} onClick={() => set(l.filter((y) => y.id !== x.id))}><Icon name="close" size={18} /></button></span>
+      <select aria-label={`${x.name} is for`} value={x.when ?? ''} onChange={(e) => set(l.map((y) => (y.id === x.id ? { ...y, when: (e.target.value || undefined) as Slot['when'] } : y)))}><option value="">Every day</option><option value="train">Training days</option><option value="rest">Rest days</option></select></div>)}
+      <b className="small">Add</b><div className="chips"><button onClick={() => add(numbered ? `Meal ${next()}` : 'Meal', 'main')}>A meal</button><button onClick={() => add(numbered ? `Meal ${next()}` : 'Snack', 'snack')}>A snack</button><button onClick={() => add('Pre-workout', 'pre', 'train')}>Pre-workout</button><button onClick={() => add('Post-workout', 'post', 'train')}>Post-workout</button></div></section></>;
+}
+
+const DAYS: [Days, string][] = [['all', 'Every day'], ['train', 'Training days'], ['rest', 'Rest days']];
+export function MealPlan({ ctx }: { ctx: Ctx }) {
+  const { db, saved, back } = ctx, meals = useAll<Meal>(db, 'meals'), s = useSettings(ctx), [open, setOpen] = useState<string | null>(null); if (!meals || !s.ready) return null;
+  const slots = s.slots.length ? s.slots : DEFAULT_SLOTS, groups = DAYS.map(([k, t]) => [t, meals.filter((m) => m.days === k).sort(byPlace)] as const).filter(([, l]) => l.length), name = (id: string) => slots.find((x) => x.id === id)?.name;
+  const save = async (m: Meal | null, x: Partial<Meal>) => { await db.save('meals', { ...(m ? { id: m.id } : { weekdays: [], position: Math.max(-1, ...meals.map((y) => y.position)) + 1 }), ...x }); saved(); setOpen(null); };
+  return <><Bar title="Meal plan" onBack={back} /><p className="muted small">Meals you eat often. They show up each day, ready to tick off.</p>
+    {groups.map(([t, l]) => <section className="card" key={t}><div><h2>{t}</h2><p className="muted small">{facts(sumUp(l))}</p></div>{l.map((m) => <div key={m.id}><button className="row tap tick" aria-expanded={open === m.id} onClick={() => setOpen(open === m.id ? null : m.id)}><div><b>{m.name}</b><span className="muted small">{[name(m.slot), m.detail].filter(Boolean).join(': ')}</span></div><span className="side small"><b>{m.kcal != null ? n0(m.kcal) : '–'} kcal</b>{m.protein != null ? g(m.protein) : ''}</span></button>
+      {open === m.id && <MealForm m={m} slots={slots} save={(x) => save(m, x)} del={async () => { if (!confirm(`Remove ${m.name}? Days you already ticked stay.`)) return; await db.remove('meals', m.id); saved(); setOpen(null); }} />}</div>)}</section>)}
+    {open === 'new' ? <section className="card"><MealForm slots={slots} save={(x) => save(null, x)} /><button className="quiet" onClick={() => setOpen(null)}>Cancel</button></section> : <button className="second" onClick={() => setOpen('new')}><Icon name="plus" size={18} />Add a meal</button>}
+    <p className="muted small">Tip: log a meal once from its foods, then tap “Save to meal plan”. The numbers get filled in for you.</p></>;
+}
+function MealForm({ m, slots, save, del }: { m?: Meal; slots: Slot[]; save: (x: Partial<Meal>) => void; del?: () => void }) {
+  const s = (x?: number | null) => (x != null ? String(Number(x)) : ''), [f, set] = useState({ name: m?.name ?? '', detail: m?.detail ?? '', days: m?.days ?? ('all' as Days), slot: m?.slot ?? slots[0].id, kcal: s(m?.kcal), protein: s(m?.protein), carbs: s(m?.carbs), fat: s(m?.fat) }), v = (x: string) => (x.trim() ? Math.min(Math.round(num(x)), 5000) : null);
+  return <form className="edit" onSubmit={(e) => { e.preventDefault(); if (f.name.trim()) save({ name: f.name.trim(), detail: f.detail.trim() || null, days: f.days, slot: f.slot, kcal: v(f.kcal), protein: v(f.protein), carbs: v(f.carbs), fat: v(f.fat) }); }}>
+    <label>Name<input maxLength={80} value={f.name} onChange={(e) => set({ ...f, name: e.target.value })} /></label><label>What’s in it<textarea rows={3} maxLength={500} value={f.detail} onChange={(e) => set({ ...f, detail: e.target.value })} /></label><MacroInputs f={f} set={(x) => set({ ...f, ...x })} />
+    <div className="two gap"><label>Meal<select value={f.slot} onChange={(e) => set({ ...f, slot: e.target.value })}>{!slots.some((x) => x.id === f.slot) && <option value={f.slot}>No set time</option>}{slots.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label><label>When<select value={f.days} onChange={(e) => set({ ...f, days: e.target.value as Days })}>{DAYS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></label></div>
+    <button className="primary" disabled={!f.name.trim()}>Save</button>{del && <button type="button" className="quiet" onClick={del}>Remove</button>}</form>;
+}

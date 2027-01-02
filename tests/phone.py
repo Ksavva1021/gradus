@@ -5,6 +5,7 @@ store, clock = {}, [0]
 def b64(o): return base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip('=')
 U = dict(id='00000000-0000-4000-8000-000000000001', email='me@example.com', aud='authenticated', role='authenticated', app_metadata={}, user_metadata={}, created_at='2027-01-01T00:00:00Z')
 H = {'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*'}
+def rpc(name, args): return False
 def server(route):
     r = route.request; path = r.url.split('.co')[1].split('?')[0]
     if r.method == 'OPTIONS': return route.fulfill(status=204, headers=H)
@@ -13,6 +14,7 @@ def server(route):
         exp = int(time.time()) + 3600
         return route.fulfill(headers=H, json=dict(access_token=f"{b64(dict(alg='HS256', typ='JWT'))}.{b64(dict(sub=U['id'], exp=exp))}.x", token_type='bearer', expires_in=3600, expires_at=exp, refresh_token='r', user=U))
     if path.endswith('/user'): return route.fulfill(headers=H, json=U)
+    if '/rpc/' in path: return route.fulfill(headers=H, json=rpc(path.split('/')[-1], json.loads(r.post_data or '{}')))
     if '/rest/v1/' in path:
         t = store.setdefault(path.split('/')[-1], {})
         if r.method == 'POST':
@@ -25,7 +27,8 @@ def server(route):
 URL = 'http://localhost:4173/gradus/'
 def login(p, pw='right'):
     p.get_by_label('Email').fill('me@example.com'); p.get_by_label('Password', exact=True).fill(pw); p.get_by_role('button', name='Log in').click()
-def plan(p): p.get_by_role('button', name='Plan', exact=True).click()
+def goto(p, t): p.get_by_role('navigation').get_by_role('button', name=t, exact=True).click()
+def plan(p): goto(p, 'Training'); p.get_by_role('button', name='Workouts', exact=True).click()
 def add(p, n, kind):
     p.get_by_label('Name').fill(n); p.get_by_role('button', name=kind, exact=True).click(); p.get_by_role('button', name='Add exercise').click(); p.get_by_text(n, exact=True).wait_for()
 with sync_playwright() as pw:
@@ -34,7 +37,7 @@ with sync_playwright() as pw:
     phone = dev(390, 844); p = phone.new_page(); errs = []; p.on('pageerror', lambda e: errs.append(str(e)))
     p.goto(URL); p.get_by_role('heading', name='Gradus').wait_for(); p.wait_for_timeout(500); p.screenshot(path='/tmp/s1.png')
     login(p, 'wrong'); p.get_by_text('don’t match').wait_for(); print('ok wrong password is refused clearly')
-    login(p); plan(p); add(p, 'Bench press', 'Weights'); p.get_by_text('Synced', exact=True).wait_for(); print('ok logs in and syncs')
+    login(p); p.get_by_role('heading', name='Welcome to Gradus').wait_for(); p.get_by_role('button', name='Skip for now').click(); plan(p); add(p, 'Bench press', 'Weights'); p.get_by_text('Synced', exact=True).wait_for(); print('ok logs in and syncs')
     p.evaluate('navigator.serviceWorker.ready'); p.reload(); p.wait_for_timeout(1000)
     phone.set_offline(True); p.close(); p = phone.new_page(); p.on('pageerror', lambda e: errs.append(str(e))); p.goto(URL); plan(p)
     p.get_by_text('Bench press', exact=True).wait_for(); print('ok reopens with no signal')

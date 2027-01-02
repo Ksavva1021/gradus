@@ -4,6 +4,7 @@ import { Chart, show } from './Chart';
 import { cardioMinutes, defOf, DEFS, facts, latest, out as shown, sportOf, titleOf, unitOf, type Activity, type Reading } from './body';
 import { useDays } from './Calendar';
 import type { Exercise, Kind, Row, TableName } from './db';
+import { useEating } from './Food';
 import { Icon } from './icons';
 import { colorOf, GoalBar, NewTracker, useBody } from './Profile';
 import { applies, dayPlan, metrics, shift, short, weekly, weekOf, weekTotals, type Habit, type HabitLog, type MealLog } from './stats';
@@ -98,8 +99,8 @@ function Spark({ v, color }: { v: number[]; color: string }) {
   return <svg width="72" height="28" aria-hidden><polyline fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" points={v.map((x, i) => `${2 + (i * 68) / (v.length - 1)},${y(x)}`).join(' ')} /></svg>;
 }
 
-type DailyKey = 'steps' | 'cardio' | 'water' | 'kcal' | 'protein';
-const DAILY: [DailyKey, string, string, string][] = [['steps', 'Steps', 'steps', '#1FA988'], ['cardio', 'Cardio', 'min', '#E07020'], ['water', 'Water', 'L', '#4C82FA'], ['kcal', 'Calories', 'kcal', '#F0527A'], ['protein', 'Protein', 'g', '#C98A12']];
+type DailyKey = 'steps' | 'cardio' | 'water' | 'kcal' | 'protein' | 'carbs' | 'fat';
+const DAILY: [DailyKey, string, string, string][] = [['steps', 'Steps', 'steps', '#1FA988'], ['cardio', 'Cardio', 'min', '#E07020'], ['water', 'Water', 'L', '#4C82FA'], ['kcal', 'Calories', 'kcal', '#F0527A'], ['protein', 'Protein', 'g', '#C98A12'], ['carbs', 'Carbs', 'g', '#4C82FA'], ['fat', 'Fat', 'g', '#8B62F5']];
 function DailyProgress({ ctx }: { ctx: Ctx }) {
   const { db } = ctx, now = today(), [n, setN] = useState(7), [key, setKey] = useState<DailyKey>('steps'), from = shift(now, 1 - n), week = shift(now, -6), d = useDays(ctx, week, now);
   const r = useLiveQuery(async () => {
@@ -107,10 +108,12 @@ function DailyProgress({ ctx }: { ctx: Ctx }) {
     const sessions = (await since<Session>('sessions')).filter((s) => !s.imported), sets = (await db.rows<SetRow>('sets').where('session_id').anyOf(sessions.map((s) => s.id)).toArray()).filter((s) => !s.deleted);
     return { logs: await since<MealLog>('meal_logs'), read: await since<Reading>('readings'), acts: await since<Activity>('activities'), sessions, sets, ticks: await since<HabitLog>('habit_logs'), habits: (await db.rows<Habit>('habits').toArray()).filter((x) => !x.deleted).sort((a, b) => a.position - b.position) };
   }, [db, now, n]);
-  if (!r || !d) return null;
-  const t = d.settings.targets, [, name, unit, color] = DAILY.find((x) => x[0] === key)!, goal = key === 'steps' ? t.steps : key === 'cardio' ? t.cardio : key === 'water' && t.water ? t.water / 1000 : undefined;
+  const eating = useEating(ctx, now); if (!r || !d || !eating) return null;
+  // One line only makes sense when every day has the same target.
+  const mode = eating.nutrition.mode, steady = mode === 'auto' || (mode === 'manual' && !eating.nutrition.rest) ? eating.target : null;
+  const t = d.settings.targets, [, name, unit, color] = DAILY.find((x) => x[0] === key)!, goal = key === 'steps' ? t.steps : key === 'cardio' ? t.cardio : key === 'water' && t.water ? t.water / 1000 : key !== 'water' && steady ? steady[key] : undefined;
   const at = (day: string): number | null => {
-    if (key === 'kcal' || key === 'protein') { const l = r.logs.filter((x) => x.day === day); return l.length ? l.reduce((s, x) => s + (x[key] ?? 0), 0) : null; }
+    if (key === 'kcal' || key === 'protein' || key === 'carbs' || key === 'fat') { const l = r.logs.filter((x) => x.day === day); return l.length ? Math.round(l.reduce((s, x) => s + Number(x[key] ?? 0), 0)) : null; }
     if (key === 'cardio') { const ids = r.sessions.filter((s) => s.day === day).map((s) => s.id); return cardioMinutes(r.acts.filter((a) => a.day === day), r.sets.filter((s) => ids.includes(s.session_id))) || null; }
     const v = r.read.find((x) => x.metric === key && x.day === day)?.value; return v == null ? null : key === 'water' ? v / 1000 : Number(v);
   };
@@ -120,7 +123,7 @@ function DailyProgress({ ctx }: { ctx: Ctx }) {
       <section className="card"><div className="chips light" role="group" aria-label="What to show">{DAILY.map(([k, t2]) => <button key={k} aria-pressed={k === key} onClick={() => setKey(k)}>{t2}</button>)}</div>
         <div className="seg" role="group" aria-label="Period">{[7, 30].map((x) => <button key={x} aria-pressed={x === n} onClick={() => setN(x)}>{x} days</button>)}</div>
         <Chart points={points} bars unit={unit} color={color} goal={goal} name={`${name} per day`} />
-        {got.length > 0 ? <p className="muted small">Average {show(Math.round((got.reduce((a, b) => a + b, 0) / got.length) * (key === 'water' ? 10 : 1)) / (key === 'water' ? 10 : 1))} {unit} on the {got.length} {got.length === 1 ? 'day' : 'days'} you logged.{goal ? ` Target reached on ${got.filter((x) => x >= goal).length}.` : ''}</p> : <p className="muted small">Nothing logged in this period. Add it on Today.</p>}</section>
+        {got.length > 0 ? <p className="muted small">Average {show(Math.round((got.reduce((a, b) => a + b, 0) / got.length) * (key === 'water' ? 10 : 1)) / (key === 'water' ? 10 : 1))} {unit} on the {got.length} {got.length === 1 ? 'day' : 'days'} you logged.{goal ? ` Target reached on ${got.filter((x) => x >= goal).length}.` : ''}</p> : <p className="muted small">Nothing logged in this period. Add it on Today or Food.</p>}</section>
     </div><div>
       {r.habits.length > 0 && <section className="card"><h2>Checklist, last 7 days</h2>{r.habits.map((h) => <div className="dots" key={h.id}><b>{h.name}</b><span role="img" aria-label={`Done ${last7.filter((day) => r.ticks.some((x) => x.habit_id === h.id && x.day === day)).length} of the last 7 days`}>{last7.map((day) => <i key={day} className={r.ticks.some((x) => x.habit_id === h.id && x.day === day) ? 'yes' : applies(h, dayPlan(d.days.get(day))) ? '' : 'skip'} />)}</span></div>)}</section>}
     </div></div>;

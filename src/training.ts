@@ -1,4 +1,6 @@
 import type { Exercise, GradusDB, Row, Unit } from './db';
+import type { Slot } from './food';
+import type { Nutrition } from './nutrition';
 import type { CycleFrom } from './schedule';
 
 export type SetType = 'top' | 'back' | 'work';
@@ -7,7 +9,7 @@ export interface PlanItem { exercise_id: string; sets: PlanSet[]; note?: string 
 export interface Workout extends Row { name: string; position: number; items: PlanItem[]; cue: string | null }
 export interface Session extends Row { workout_id: string | null; name: string; day: string; started_at: string; finished_at: string | null; imported?: boolean }
 export interface SetRow extends Row { session_id: string; exercise_id: string; position: number; kg: number | null; level: number | null; reps: number | null; seconds: number | null; metres: number | null; note: string | null }
-export interface Settings extends Row { unit: Unit; cycle: (string | null)[]; cycles?: CycleFrom[]; targets?: Targets; height_cm?: number | null }
+export interface Settings extends Row { unit: Unit; cycle: (string | null)[]; cycles?: CycleFrom[]; targets?: Targets; height_cm?: number | null; nutrition?: Nutrition; slots?: Slot[] }
 export interface Targets { steps?: number; cardio?: number; water?: number }
 
 export const SET_NAME: Record<SetType, string> = { top: 'Top set', back: 'Back-off', work: 'Working set' };

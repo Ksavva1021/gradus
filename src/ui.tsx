@@ -9,7 +9,7 @@ import hero1 from './img/hero1.jpg'; import hero2 from './img/hero2.jpg'; import
 
 export interface Ctx { db: GradusDB; uid: string; saved: () => void; go: (v: View) => void; back: () => void }
 /** What is open on top of the tabs. Kept in the browser history, so the back gesture works and a reload returns to the same set. */
-export interface View { session?: string; exercise?: string; done?: boolean; workout?: string; activity?: string; day?: string; metric?: string }
+export interface View { session?: string; exercise?: string; done?: boolean; workout?: string; activity?: string; day?: string; metric?: string; food?: string; slot?: string; log?: string }
 const same = (a: View, b: View) => JSON.stringify(a) === JSON.stringify(b);
 export function useView() {
   const [view, set] = useState<View>(() => history.state?.view ?? {});
@@ -37,7 +37,7 @@ export function useAll<T extends Row>(db: GradusDB, t: TableName, day?: string) 
 export function useSettings({ db, uid, saved }: Pick<Ctx, 'db' | 'uid' | 'saved'>) {
   // One settings row per person, with the person's own id, so two devices can't create two of them.
   const s = useLiveQuery(async () => (await db.rows<Settings>('settings').get(uid)) ?? null, [db, uid]);
-  return { ready: s !== undefined, unit: (s?.unit ?? 'kg') as Unit, cycle: s?.cycle ?? [], cycles: s?.cycles?.length ? s.cycles : [{ from: '', cycle: s?.cycle ?? [] }], targets: s?.targets ?? {}, height: s?.height_cm != null ? Number(s.height_cm) : null,
+  return { ready: s !== undefined, unit: (s?.unit ?? 'kg') as Unit, cycle: s?.cycle ?? [], cycles: s?.cycles?.length ? s.cycles : [{ from: '', cycle: s?.cycle ?? [] }], targets: s?.targets ?? {}, nutrition: s?.nutrition ?? {}, slots: s?.slots ?? [], height: s?.height_cm != null ? Number(s.height_cm) : null,
     set: async (p: Partial<Settings>) => { await db.save('settings', { unit: 'kg', cycle: [], ...s, ...p, ...(p.cycle ? { cycles: withCycle(s?.cycles, s?.cycle ?? [], p.cycle, today()) } : {}), id: uid }); saved(); } };
 }
 

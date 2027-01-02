@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { GradusDB, TABLES, type Row, type TableName } from './db';
+import { GradusDB, PULLS, TABLES, type Row, type TableName } from './db';
 
 export interface Remote {
   push(t: TableName, rows: Row[]): Promise<void>;
@@ -22,7 +22,7 @@ export const supabaseRemote = (sb: SupabaseClient): Remote => ({
 });
 
 async function pullAll(db: GradusDB, remote: Remote) {
-  for (const t of TABLES) {
+  for (const t of PULLS) {
     const key = `pulled:${t}`;
     const last = (await db.meta.get(key))?.value;
     const since = last ? new Date(Date.parse(last) - OVERLAP_MS).toISOString() : '1970-01-01T00:00:00Z';
