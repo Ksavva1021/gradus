@@ -17,3 +17,11 @@ In Supabase, go to Authentication, Users, Add user, Create new user. Type their 
 ## Shared foods
 
 Foods people send in wait until a reviewer approves them (Food tab, "foods to review"). Reviewers are rows in the `admins` table, which the app can read only through `is_admin()` and nobody can change from the app.
+
+## Backups
+
+Every night the database copies all tables into the `backup` schema, which the app can't reach. It keeps 14 days and 8 Sundays. To put one person back as they were on a day, run this in Supabase's SQL editor: `select backup.restore_person('2027-01-31', 'their user id');` Things they added since stay. These copies live in the same project, so they don't help if the whole project is lost.
+
+## Foods from barcodes
+
+Product data comes from [Open Food Facts](https://world.openfoodfacts.org) under the Open Database License. Gradus keeps those foods in each person's own list and never copies them to the shared list.

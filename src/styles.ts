@@ -1,0 +1,55 @@
+import type { Macros } from './nutrition';
+
+export interface Split { protein: number; carbs: number; fat: number }
+export interface Style { key: string; name: string; split: Split | null; tag: string; aim: string; idea: string; research: string[]; care: string[]; sources: [string, string][] }
+const S = {
+  dietfits: ['Gardner 2018, 609 adults for a year', 'https://pmc.ncbi.nlm.nih.gov/articles/PMC5839290'], bmj: ['Ge 2020, review of 121 trials', 'https://pmc.ncbi.nlm.nih.gov/articles/PMC7190064'],
+  efsa: ['EFSA reference values', 'https://www.efsa.europa.eu/en/press/news/nda100326'], morton: ['Morton 2018, 49 trials', 'https://pmc.ncbi.nlm.nih.gov/articles/PMC5867436/'],
+  helms: ['Helms 2014, natural bodybuilding', 'https://pmc.ncbi.nlm.nih.gov/articles/PMC4033492'], testo: ['Whittaker 2021, fat and testosterone', 'https://arxiv.org/pdf/2204.00007'],
+  issn: ['ISSN 2017, diets and body composition', 'https://pmc.ncbi.nlm.nih.gov/articles/PMC5470183/'], protein: ['ISSN 2017, protein', 'https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5477153/'],
+  keto: ['ISSN 2024, ketogenic diets', 'https://pmc.ncbi.nlm.nih.gov/articles/PMC11212571'], ketort: ['Keto with lifting, 2022 review', 'https://pubmed.ncbi.nlm.nih.gov/33624538/'],
+  aha: ['American Heart Association 2023', 'https://newsroom.heart.org/news/10-popular-diets-scored-for-heart-healthy-elements-some-need-improvement'], predimed: ['PREDIMED, Harvard’s summary', 'https://nutritionsource.hsph.harvard.edu/predimed-retraction-republication/'],
+  carbs: ['Henselmans 2022, carbs and lifting', 'https://pmc.ncbi.nlm.nih.gov/articles/PMC8878406'], endurance: ['Carb guidelines for athletes', 'https://pmc.ncbi.nlm.nih.gov/articles/PMC6950062/table/nutrients-11-03017-t002'],
+  atoz: ['A TO Z trial 2007, 311 women', 'https://pubmed.ncbi.nlm.nih.gov/17341711/'],
+} satisfies Record<string, [string, string]>;
+
+/** The order runs from what suits most people to the strictest. Percentages are shares of the day's calories. */
+export const STYLES: Style[] = [
+  { key: 'fit', name: 'Fitted to you', split: null, tag: 'A good default if you lift', aim: 'Get enough protein for your body, then fill in the rest.', idea: 'Protein is set by your weight, not as a share of calories. 30% of your calories come from fat and the rest from carbs. That way protein stays right when your calories go up or down.',
+    research: ['Across 49 trials, extra muscle from protein levelled off at about 1.6 g per kg of body weight a day.'], care: [], sources: [S.morton] },
+  { key: 'balanced', name: 'Balanced', split: { protein: 25, carbs: 45, fat: 30 }, tag: 'Easy to live with', aim: 'A bit of everything, with no food group cut out.', idea: 'Close to what European guidelines suggest, with more protein than most people eat. It’s the easiest to keep up with family meals and eating out.',
+    research: ['EFSA’s ranges for adults are 45–60% carbs and 20–35% fat.', 'In a 2020 review of 121 trials, differences between named diets were small, and mostly gone after a year.'], care: [], sources: [S.efsa, S.bmj] },
+  { key: 'med', name: 'Mediterranean', split: { protein: 20, carbs: 45, fat: 35 }, tag: 'Strongest evidence for the heart', aim: 'Protect your heart and stay healthy for the long run.', idea: 'The foods matter more than the split: olive oil as the main fat, vegetables, beans, fish, nuts, fruit and whole grains, with little processed meat and sugar. The percentages here are a typical version.',
+    research: ['In a Spanish trial of 7,447 people at high risk, heart attacks, strokes and heart deaths together were about 30% lower than with advice to eat less fat. The trial had mistakes in how some people were assigned; the corrected version came to the same conclusion.', 'The American Heart Association gives it a top rating.'], care: ['Olive oil and nuts are healthy but high in calories, so measure them if you’re losing weight.', '20% protein can be low for building muscle when calories are low.'], sources: [S.predimed, S.aha] },
+  { key: 'hicarb', name: 'Higher carb', split: { protein: 20, carbs: 60, fat: 20 }, tag: 'For running, cycling and long sessions', aim: 'Fill your muscles with fuel for lots of training.', idea: 'Carbs are the main fuel for hard, long efforts. Endurance athletes eat more of them as training hours go up.',
+    research: ['Guidelines for athletes suggest 5–7 g of carbs per kg with about an hour of training a day, and 6–10 g with one to three hours.', 'For lifting it matters less: in a review of 49 studies, more carbs usually didn’t improve strength. They helped mainly after fasting, or in workouts with more than ten sets.'], care: ['Fat is at the bottom of the usual range, so choose oily fish, nuts and olive oil.'], sources: [S.endurance, S.carbs] },
+  { key: 'hiprot', name: 'High protein', split: { protein: 35, carbs: 40, fat: 25 }, tag: 'Popular for losing fat', aim: 'Keep muscle and feel full while eating less.', idea: 'When you eat less than you burn, your body can use muscle for energy as well as fat. Plenty of protein together with lifting protects it.',
+    research: ['In one trial of people eating much less while training hard, those on 2.4 g per kg gained 1.2 kg of lean mass and lost 4.8 kg of fat. Those on 1.2 g gained 0.1 kg and lost 3.5 kg.', 'If you aren’t losing weight, more than about 1.6 g per kg added little on average.'], care: ['If you have kidney disease, ask your doctor before eating this much protein.'], sources: [S.issn, S.morton, S.protein] },
+  { key: 'zone', name: 'Zone (40-30-30)', split: { protein: 30, carbs: 40, fat: 30 }, tag: 'The same balance at every meal', aim: 'Keep blood sugar and hunger steady.', idea: 'Made famous by a 1990s book. Every meal has the same mix: 40% carbs, 30% protein, 30% fat. The split itself is sensible; the special hormone effects it promises aren’t well proven.',
+    research: ['In a year-long trial of 311 women, the Zone group lost 1.6 kg and the Atkins group 4.7 kg. The other two diets weren’t clearly different from it.'], care: ['Balancing every single meal is a lot of work. Getting the day right is enough.'], sources: [S.atoz, S.bmj] },
+  { key: 'lowcarb', name: 'Low carb', split: { protein: 30, carbs: 25, fat: 45 }, tag: 'Fewer starches, more fat', aim: 'Cut hunger by cutting bread, pasta, rice and sugar.', idea: 'Many people find it easier to eat less this way. Some of the quick early weight loss is water, because stored carbs hold water.',
+    research: ['In a year-long trial of 609 adults, healthy low carb and healthy low fat led to about the same weight loss: 6.0 kg and 5.3 kg, not a real difference.', 'The low-carb group in that trial ate about 30% carbs and 45% fat.'], care: ['Hard or long workouts may feel heavier.', 'Choose mostly olive oil, nuts, fish and avocado, not just fatty meat and butter.', 'If you take medicine for diabetes, talk to your doctor first, because your dose may need to change.'], sources: [S.dietfits, S.bmj] },
+  { key: 'lean', name: 'Very low fat', split: { protein: 40, carbs: 50, fat: 10 }, tag: 'Old-school bodybuilding. Short term at most', aim: 'Keep protein and training fuel high by cutting fat to the minimum.', idea: 'Fat has the most calories per gram, so cutting it leaves room for lots of chicken, rice and egg whites. Some bodybuilders do this for a few weeks before a competition.',
+    research: ['Even for competition dieting, a review of the evidence recommends 15–30% of calories from fat, which is more than this.', 'European guidelines set 20% as the low end for adults.', 'In six small studies, men’s testosterone was 10–15% lower on low-fat diets (about 20% fat) than on high-fat ones, though still in the normal range. The authors say more trials are needed.'], care: ['You need some fat for vitamins A, D, E and K, and for fats your body can’t make.', 'This much protein is more than studies show you can use. If you have kidney disease, ask your doctor first.', 'You can get nearly the same result with 20% fat, which is easier to live with.'], sources: [S.helms, S.efsa, S.testo] },
+  { key: 'keto', name: 'Keto', split: { protein: 25, carbs: 5, fat: 70 }, tag: 'The strictest', aim: 'Switch your body to burning mostly fat and ketones.', idea: 'Carbs stay under about 50 g a day: no bread, rice, pasta, potatoes, beans or most fruit. Burning more fat for fuel isn’t the same as losing more body fat, which still takes eating less than you burn.',
+    research: ['The ISSN’s 2024 position: athletic performance is the same or worse than with more carbs, and strength gains are about the same.', 'With lifting, one review found people on keto lost more weight and fat, but may also lose some muscle.', 'The American Heart Association puts it among the lowest for heart health.'], care: ['Talk to your doctor first if you have diabetes, kidney, liver or heart disease, take medicine for blood pressure or blood sugar, or are pregnant or breastfeeding.', 'Tiredness and headaches are common in the first weeks.', 'Ask for a cholesterol check, because it can go up.'], sources: [S.keto, S.ketort, S.aha] },
+];
+export const styleOf = (key?: string) => STYLES.find((s) => s.key === key) ?? (key === 'own' ? undefined : STYLES[0]);
+export const BIG_PICTURE: { text: string; source?: [string, string] }[] = [
+  { text: 'Calories decide whether your weight goes up or down. Protein and lifting decide how much of it is muscle. The carb and fat split comes after those two.', source: S.issn },
+  { text: 'When researchers compared healthy low-fat and healthy low-carb eating for a year, people lost about the same.', source: S.dietfits },
+  { text: 'So pick the style you can imagine still eating in a year. That matters more than the exact numbers.', source: S.bmj },
+];
+
+export const grams = (kcal: number, s: Split): Macros => ({ protein: Math.round((kcal * s.protein) / 400), carbs: Math.round((kcal * s.carbs) / 400), fat: Math.round((kcal * s.fat) / 900) });
+/** Plain warnings for any split, whether it comes from a style or was typed in. */
+export function cautions(m: Macros, kcal: number, kg: number): string[] {
+  const out: string[] = [], perKg = m.protein / kg, fat = (m.fat * 900) / kcal;
+  if (perKg < 1.2) out.push(`Protein is only ${perKg.toFixed(1)} g per kg of your weight. If you lift, aim for about 1.6 g.`);
+  else if (perKg < 1.55) out.push(`Protein is ${perKg.toFixed(1)} g per kg of your weight, a little under the 1.6 g that suits most lifters.`);
+  if (perKg > 2.6) out.push(`Protein is ${perKg.toFixed(1)} g per kg of your weight. That’s more than most studies show a benefit from. Skip this if you have kidney disease.`);
+  if (fat < 14.5) out.push(`Fat is only ${Math.round(fat)}% of your calories. Even bodybuilders are advised to keep 15–30% before a competition. Don’t stay this low for long.`);
+  else if (fat < 19.5) out.push(`Fat is ${Math.round(fat)}% of your calories. The usual low end for adults is 20%.`);
+  if (m.carbs <= 50) out.push('Carbs are at keto level. Talk to your doctor first if you have diabetes, take medicine for blood pressure or blood sugar, or are pregnant or breastfeeding.');
+  return out;
+}

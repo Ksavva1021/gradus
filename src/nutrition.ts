@@ -1,10 +1,11 @@
 import { addDays } from './schedule';
+import { cautions, grams, styleOf, type Split } from './styles';
 
 export type Goal = 'lose' | 'keep' | 'gain';
 export type Sex = 'male' | 'female' | 'other';
 export interface Macros { protein: number; carbs: number; fat: number }
 export interface Target extends Macros { kcal: number }
-export interface Nutrition { mode?: 'plan' | 'auto' | 'manual'; goal?: Goal; pace?: number; sex?: Sex; born?: number; activity?: number; train?: Macros; rest?: Macros | null; measured?: number | null; skipped?: boolean }
+export interface Nutrition { mode?: 'plan' | 'auto' | 'manual'; goal?: Goal; pace?: number; sex?: Sex; born?: number; activity?: number; train?: Macros; rest?: Macros | null; measured?: number | null; skipped?: boolean; style?: string; split?: Split | null }
 export const kcalOf = (m: Macros) => Math.round(4 * m.protein + 4 * m.carbs + 9 * m.fat);
 
 export const GOALS: [Goal, string, string][] = [['lose', 'Lose fat', 'Eat a little less than you burn'], ['keep', 'Maintain', 'Eat what you burn'], ['gain', 'Gain muscle', 'Eat a little more than you burn']];
@@ -25,12 +26,12 @@ export const SOURCES = {
   measured: ['Hall and Chow, 2011, on weight change and food intake', 'https://pmc.ncbi.nlm.nih.gov/articles/PMC3127505'],
 } as const;
 export interface Line { title: string; sum: string; result: string; why: string; source?: keyof typeof SOURCES }
-export interface Advice { target?: Target; lines: Line[]; stop?: string; note?: string; maintenance?: number }
+export interface Advice { target?: Target; lines: Line[]; stop?: string; cautions?: string[]; maintenance?: number }
 export const LOWEST = 1200;
 const n0 = (x: number) => Math.round(x).toLocaleString('en-GB'), r10 = (x: number) => Math.round(x / 10) * 10;
 
 /** Every step is returned as text too, so the app shows exactly the sum it did. */
-export function advise(a: { goal: Goal; pace: number; sex: Sex; age: number; cm: number; kg: number; activity: number; measured?: number | null }): Advice {
+export function advise(a: { goal: Goal; pace: number; sex: Sex; age: number; cm: number; kg: number; activity: number; measured?: number | null; style?: string; split?: Split | null }): Advice {
   const { goal, kg, cm, age } = a, lines: Line[] = [], bmi = kg / (cm / 100) ** 2;
   if (!(kg >= 30 && kg <= 350 && cm >= 120 && cm <= 230 && age > 0 && age <= 100)) return { lines, stop: 'Check your age, height and weight. Something looks off.' };
   if (age < 18) return { lines, stop: 'These formulas are made for adults. If you’re under 18, please get a target from a doctor or dietitian.' };
@@ -46,7 +47,7 @@ export function advise(a: { goal: Goal; pace: number; sex: Sex; age: number; cm:
     lines.push({ title: 'Burned at rest', sum: `10 × ${kg} kg + 6.25 × ${cm} cm − 5 × ${age} years ${sexTerm < 0 ? '−' : '+'} ${Math.abs(sexTerm)}`, result: `${n0(rest)} kcal`, why: a.sex === 'other' ? 'The last number is halfway between the ones for men (+5) and women (−161).' : 'What your body uses lying still all day.', source: 'rest' });
     lines.push({ title: 'With your day added', sum: `${n0(rest)} × ${a.activity}`, result: `${n0(burn)} kcal`, why: 'Your activity level. This is the biggest guess in the sum.', source: 'activity' });
   }
-  let kcal = burn, note: string | undefined;
+  let kcal = burn;
   if (goal === 'lose') {
     const week = (kg * a.pace) / 100, want = (week * 7700) / 7, cut = Math.min(want, burn * 0.25);
     kcal = burn - cut;
@@ -58,12 +59,20 @@ export function advise(a: { goal: Goal; pace: number; sex: Sex; age: number; cm:
     lines.push({ title: 'To gain muscle', sum: `${n0(burn)} + ${a.pace}`, result: `${n0(kcal)} kcal`, why: 'Starting small keeps fat gain down. About 360–480 kcal extra is the suggested start; nobody knows the exact best number.', source: 'gain' });
   }
   kcal = r10(kcal);
+  const split = a.style === 'own' ? a.split : styleOf(a.style)?.split;
+  if (split) {
+    const m = grams(kcal, split), name = a.style === 'own' ? 'Your own split' : styleOf(a.style)!.name;
+    lines.push({ title: 'Protein', sum: `${split.protein}% of ${n0(kcal)} kcal ÷ 4`, result: `${m.protein} g`, why: `${name}. That’s ${(m.protein / kg).toFixed(1)} g for each kg you weigh.` });
+    lines.push({ title: 'Carbs', sum: `${split.carbs}% of ${n0(kcal)} kcal ÷ 4`, result: `${m.carbs} g`, why: 'A gram of carbs or protein has 4 kcal.' });
+    lines.push({ title: 'Fat', sum: `${split.fat}% of ${n0(kcal)} kcal ÷ 9`, result: `${m.fat} g`, why: 'A gram of fat has 9 kcal.' });
+    return { target: { kcal, ...m }, lines, cautions: cautions(m, kcal, kg), maintenance: Math.round(burn) };
+  }
   const perKg = goal === 'lose' ? 2 : goal === 'gain' ? 1.8 : 1.6, leanKg = Math.min(kg, 30 * (cm / 100) ** 2), protein = Math.round(perKg * leanKg);
   lines.push({ title: 'Protein', sum: `${perKg} g × ${leanKg < kg ? `${Math.round(leanKg)} kg (your weight at a BMI of 30)` : `${kg} kg`}`, result: `${protein} g`, why: goal === 'lose' ? 'Above the 1.6 g where gains level off, because eating less puts muscle at risk.' : goal === 'gain' ? 'Gains level off at about 1.6 g on average, so this leaves a margin.' : 'Above this, extra protein added no more muscle on average.', source: 'protein' });
   const fat = Math.round((kcal * 0.3) / 9), carbs = Math.max(0, Math.round((kcal - 4 * protein - 9 * fat) / 4));
   lines.push({ title: 'Fat', sum: `30% of ${n0(kcal)} kcal ÷ 9`, result: `${fat} g`, why: 'The European reference range is 20–35%.', source: 'fat' });
   lines.push({ title: 'Carbs', sum: 'Whatever is left ÷ 4', result: `${carbs} g`, why: 'They fuel your training. Swap between carbs and fat as you like; the calories and protein matter more.' });
-  return { target: { kcal, protein, fat, carbs }, lines, note, maintenance: Math.round(burn) };
+  return { target: { kcal, protein, fat, carbs }, lines, maintenance: Math.round(burn) };
 }
 
 export interface Measured { kcal?: number; days: number; weighIns: number; span: number; eaten?: number; perWeek?: number }

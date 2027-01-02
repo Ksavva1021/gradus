@@ -1,8 +1,8 @@
 import type { Row } from './db';
 import type { Macros } from './nutrition';
 
-export interface FoodFacts { name: string; brand: string | null; basis: 'g' | 'ml'; kcal: number; protein: number; carbs: number; fat: number; fibre: number | null; serving: number | null; serving_name: string | null }
-export interface Food extends Row, FoodFacts { share?: 'pending' | 'approved' | 'rejected' | null; reply?: string | null; source?: 'typical' | 'member' }
+export interface FoodFacts { name: string; brand: string | null; basis: 'g' | 'ml'; kcal: number; protein: number; carbs: number; fat: number; fibre: number | null; serving: number | null; serving_name: string | null; barcode?: string | null }
+export interface Food extends Row, FoodFacts { share?: 'pending' | 'approved' | 'rejected' | null; reply?: string | null; source?: 'typical' | 'member'; origin?: 'off' | null }
 export interface Slot { id: string; name: string; kind: 'main' | 'snack' | 'pre' | 'post' | 'during'; when?: 'train' | 'rest' }
 
 export const DEFAULT_SLOTS: Slot[] = [{ id: 'breakfast', name: 'Breakfast', kind: 'main' }, { id: 'pre', name: 'Pre-workout', kind: 'pre', when: 'train' }, { id: 'post', name: 'Post-workout', kind: 'post', when: 'train' }, { id: 'lunch', name: 'Lunch', kind: 'main' }, { id: 'snack', name: 'Snacks', kind: 'snack' }, { id: 'dinner', name: 'Dinner', kind: 'main' }];

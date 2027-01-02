@@ -230,3 +230,37 @@ test('shared foods: private until the reviewer approves, and only the reviewer c
   expect(await other.rows('foods').get(a.id)).toMatchObject({ share: 'approved' }); expect(await other.rows('foods').get(b.id)).toMatchObject({ share: 'rejected', reply: 'No such product' });
   expect(await other.pending()).toBe(0);
 });
+
+test('diet styles: splits add up, grams are right, risky ones come with a warning', async () => {
+  const { STYLES, grams, cautions } = await import('../src/styles'), { advise, kcalOf } = await import('../src/nutrition');
+  const me = { goal: 'lose' as const, pace: 0.5, sex: 'male' as const, age: 30, cm: 180, kg: 80, activity: 1.65 };
+  for (const s of STYLES) {
+    if (s.split) expect([s.key, s.split.protein + s.split.carbs + s.split.fat]).toEqual([s.key, 100]);
+    expect(s.sources.length).toBeGreaterThan(0); const a = advise({ ...me, style: s.key }); expect(a.target!.kcal).toBe(2500); expect(Math.abs(kcalOf(a.target!) - 2500)).toBeLessThan(8);
+  }
+  expect(grams(2500, { protein: 40, carbs: 50, fat: 10 })).toEqual({ protein: 250, carbs: 313, fat: 28 });
+  expect(advise({ ...me, style: 'lean' }).cautions!.join()).toMatch(/3\.1 g per kg.*only 10%/s); expect(advise({ ...me, style: 'keto' }).cautions!.join()).toContain('keto level');
+  expect(advise({ ...me, style: 'hiprot' }).cautions).toHaveLength(1); expect(advise({ ...me, style: 'balanced' }).cautions).toEqual([]);
+  expect(advise({ ...me, style: 'own', split: { protein: 30, carbs: 50, fat: 20 } }).target).toMatchObject({ protein: 188, carbs: 313, fat: 56 });
+  expect(cautions({ protein: 60, carbs: 300, fat: 60 }, 2000, 80)[0]).toContain('only 0.8 g'); expect(advise({ ...me, age: 15, style: 'keto' }).target).toBeUndefined();
+});
+test('barcodes: bad reads are refused, and messy answers are handled', async () => {
+  const { cleanCode, fromOff, lookUp } = await import('../src/barcode');
+  expect(cleanCode('3017620422003')).toBe('3017620422003'); expect(cleanCode('3017620422004')).toBeNull(); expect(cleanCode('036000291452')).toBe('0036000291452'); expect(cleanCode('96385074')).toBe('96385074'); expect(cleanCode('123')).toBeNull();
+  const p = { product_name: ' Skyr ', brands: 'Arla, Arla Foods', serving_quantity: '150', nutriments: { 'energy-kcal_100g': 64, proteins_100g: '11', carbohydrates_100g: 4, fat_100g: 0.2 } };
+  expect(fromOff(p, '1')).toMatchObject({ name: 'Skyr', brand: 'Arla', kcal: 64, protein: 11, serving: 150, basis: 'g' }); expect(fromOff({ nutriments: { energy_100g: 418.4 } }, '1')).toMatchObject({ kcal: 100, protein: undefined });
+  const say = (status: number, body = {}) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+  expect(await lookUp('1', say(404))).toBeNull(); expect((await lookUp('1', say(200, { product: p })))?.name).toBe('Skyr'); await expect(lookUp('1', say(503))).rejects.toThrow(); await expect(lookUp('1', (async () => { throw new TypeError('fetch'); }) as any)).rejects.toThrow();
+});
+test('nightly backup: one person can be put back, nobody else is touched, and the app can’t reach it', async () => {
+  const a = device(), b = device(), r = remote(ME), fr = remote(FRIEND);
+  const e = await a.save('exercises', bench), s = await a.save('settings', { id: ME, unit: 'kg', cycle: [e.id, null] }), f = await b.save('exercises', { ...bench, name: 'Theirs' }); await syncOnce(a, r); await syncOnce(b, fr);
+  await pg.exec('select backup.take()'); await pg.exec('select backup.take()');
+  await a.remove('exercises', e.id); await a.save('settings', { id: s.id, cycle: [] }); const later = await a.save('exercises', { ...bench, name: 'Later' }); await b.save('exercises', { id: f.id, name: 'Theirs, edited' }); await syncOnce(a, r); await syncOnce(b, fr);
+  await pg.query('select backup.restore_person(current_date, $1)', [ME]); await syncOnce(a, r); await syncOnce(b, fr);
+  expect(await a.rows('exercises').get(e.id)).toMatchObject({ deleted: false, name: 'Bench press' }); expect((await a.rows('settings').get(ME))?.cycle).toEqual([e.id, null]); expect((await a.rows('exercises').get(later.id))?.name).toBe('Later'); expect((await b.rows('exercises').get(f.id))?.name).toBe('Theirs, edited');
+  await expect(as(ME, (q) => q('select * from backup.snapshots'))).rejects.toThrow('permission denied'); await expect(as(ME, (q) => q('select backup.take()'))).rejects.toThrow('permission denied');
+  // Old days go, recent ones and Sundays stay.
+  await pg.exec(`insert into backup.snapshots select d::date, 'x', 0, '[]' from generate_series(current_date - 80, current_date - 1, interval '1 day') d; select backup.take()`);
+  const kept = (await pg.query<any>(`select (current_date - taken) as age, extract(isodow from taken)::int as dow from backup.snapshots where tbl = 'x'`)).rows; expect(Math.max(...kept.map((x) => x.age))).toBeLessThanOrEqual(56); expect(kept.every((x) => x.age <= 14 || x.dow === 7)).toBe(true); expect(kept.filter((x) => x.age <= 14)).toHaveLength(14);
+});

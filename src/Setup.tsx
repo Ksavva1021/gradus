@@ -5,40 +5,47 @@ import { Icon } from './icons';
 import { ACTIVITY, advise, GOALS, kcalOf, LOWEST, measure, NEED, PACES, SOURCES, type Goal, type Macros, type Nutrition, type Sex } from './nutrition';
 import { sumUp } from './food';
 import { applies, type Meal, type MealLog } from './stats';
+import { OwnSplit, SplitBar, StyleGuide } from './Styles';
+import { styleOf, type Split } from './styles';
 import { fromKg, num, today, toKg } from './training';
 import { Bar, useAll, useSettings, type Ctx } from './ui';
 
 const n0 = (x: number) => Math.round(x).toLocaleString('en-GB');
 /** Calories and macros: suggested with every step shown, typed by hand, or taken from the meal plan. New people see it first. */
-export function Setup({ ctx, welcome }: { ctx: Ctx; welcome?: boolean }) {
+export function Setup({ ctx, welcome, style }: { ctx: Ctx; welcome?: boolean; style?: string }) {
   const s = useSettings(ctx), read = useAll<Reading>(ctx.db, 'readings'), meals = useAll<Meal>(ctx.db, 'meals'), logs = useAll<MealLog>(ctx.db, 'meal_logs');
-  return s.ready && read && meals && logs ? <Form ctx={ctx} s={s} read={read} meals={meals} logs={logs} welcome={welcome} /> : null;
+  return s.ready && read && meals && logs ? <Form ctx={ctx} s={s} read={read} meals={meals} logs={logs} welcome={welcome} style={style} /> : null;
 }
 type Mode = NonNullable<Nutrition['mode']>;
-function Form({ ctx, s, read, meals, logs, welcome }: { ctx: Ctx; s: ReturnType<typeof useSettings>; read: Reading[]; meals: Meal[]; logs: MealLog[]; welcome?: boolean }) {
-  const n = s.nutrition, kg0 = usualWeight(read), str = (x?: number | null) => (x ? String(x) : ''), [mode, setMode] = useState<Mode>(n.mode ?? (meals.length && !welcome ? 'plan' : 'auto'));
-  const [f, set] = useState({ goal: n.goal, pace: n.pace, sex: n.sex, activity: n.activity, born: str(n.born), cm: str(s.height), kg: kg0 ? str(fromKg(kg0, s.unit)) : '' }), [useMine, setUseMine] = useState(!!n.measured);
+function Form({ ctx, s, read, meals, logs, welcome, style: first }: { ctx: Ctx; style?: string; s: ReturnType<typeof useSettings>; read: Reading[]; meals: Meal[]; logs: MealLog[]; welcome?: boolean }) {
+  const n = s.nutrition, kg0 = usualWeight(read), str = (x?: number | null) => (x ? String(x) : ''), [mode, setMode] = useState<Mode>(first ? 'auto' : n.mode ?? (meals.length && !welcome ? 'plan' : 'auto'));
+  const [f, set] = useState({ goal: n.goal, pace: n.pace, sex: n.sex, activity: n.activity, born: str(n.born), cm: str(s.height), kg: kg0 ? str(fromKg(kg0, s.unit)) : '' }), [useMine, setUseMine] = useState(!!n.measured), [style, setStyle] = useState(first ?? n.style ?? 'fit'), [split, setSplit] = useState<Split>(n.split ?? { protein: 30, carbs: 45, fat: 25 }), [guide, setGuide] = useState(false);
   const kgText = num(f.kg), kg = kg0 && kgText === fromKg(kg0, s.unit) ? kg0 : Math.round(toKg(kgText, s.unit) * 10) / 10, born = Math.round(num(f.born)), cm = num(f.cm), ready = !!(f.goal && f.sex && f.activity && born > 1900 && cm && kg && (f.goal === 'keep' || f.pace));
   const eaten = new Map<string, number>(); for (const l of logs) eaten.set(l.day, (eaten.get(l.day) ?? 0) + Number(l.kcal ?? 0));
   const m = measure(eaten, read.filter((r) => r.metric === 'weight').map((r) => ({ day: r.day, kg: Number(r.value) })), today()), measured = useMine ? m.kcal ?? n.measured ?? null : null;
-  const a = ready ? advise({ goal: f.goal!, pace: f.pace ?? 0, sex: f.sex!, age: ageOf(born), cm, kg, activity: f.activity!, measured }) : null;
+  const a = ready ? advise({ goal: f.goal!, pace: f.pace ?? 0, sex: f.sex!, age: ageOf(born), cm, kg, activity: f.activity!, measured, style, split }) : null;
   const finish = async (p: Nutrition) => { await s.set({ nutrition: { ...n, ...p, skipped: undefined }, ...(cm >= 50 && cm <= 260 ? { height_cm: cm } : {}) }); if (!welcome) ctx.back(); };
-  const saveAuto = async () => { if (!kg0 || kg !== kg0) await log(ctx, 'weight', today(), kg); await finish({ mode: 'auto', goal: f.goal, pace: f.pace, sex: f.sex, born, activity: f.activity, measured }); };
+  const saveAuto = async () => { if (!kg0 || kg !== kg0) await log(ctx, 'weight', today(), kg); await finish({ mode: 'auto', goal: f.goal, pace: f.pace, sex: f.sex, born, activity: f.activity, measured, style, split: style === 'own' ? split : null }); };
   const goal = (g: Goal) => set({ ...f, goal: g, pace: PACES[g][g === 'lose' ? 1 : 0]?.[0] ?? 0 });
   const pick = <T,>(l: readonly (readonly [T, string, string])[], at: T | undefined, on: (v: T) => void, label: string) => <div className="options" role="radiogroup" aria-label={label}>{l.map(([v, t, d]) => <button type="button" role="radio" aria-checked={v === at} key={t} onClick={() => on(v)}><b>{t}</b><span className="small">{d}</span></button>)}</div>;
+  const chosen = styleOf(style);
+  if (guide) return <StyleGuide now={style} back={() => setGuide(false)} pick={(k) => { setStyle(k); setGuide(false); }} />;
   return <>
     {welcome ? <><h1>Welcome to Gradus</h1><p className="muted">A few questions, so your calories and macros fit you. You can change everything later.</p></> : <Bar title="Calories and macros" onBack={ctx.back} />}
-    <div className="seg big" role="group" aria-label="Where your target comes from">{([['auto', 'Suggest'], ['manual', 'My own'], ...(meals.length ? [['plan', 'Meal plan']] : [])] as [Mode, string][]).map(([k, t]) => <button key={k} aria-pressed={k === mode} onClick={() => setMode(k)}>{t}</button>)}</div>
+    <div className="seg big" role="group" aria-label="Where your target comes from">{([['auto', 'Suggest'], ['manual', 'Type it in'], ...(meals.length ? [['plan', 'Meal plan']] : [])] as [Mode, string][]).map(([k, t]) => <button key={k} aria-pressed={k === mode} onClick={() => setMode(k)}>{t}</button>)}</div>
     {mode === 'auto' && <>
       <section className="card"><h2>What’s your goal?</h2>{pick(GOALS, f.goal, goal, 'Goal')}{f.goal && PACES[f.goal].length > 0 && <><b className="small">How fast?</b>{pick(PACES[f.goal], f.pace, (pace) => set({ ...f, pace }), 'Pace')}</>}</section>
       <section className="card"><h2>About you</h2><div className="two gap"><label>Height, cm<input inputMode="decimal" value={f.cm} onChange={(e) => set({ ...f, cm: e.target.value })} /></label><label>Weight, {s.unit}<input inputMode="decimal" value={f.kg} onChange={(e) => set({ ...f, kg: e.target.value })} /></label></div><label>Year you were born<input inputMode="numeric" maxLength={4} value={f.born} onChange={(e) => set({ ...f, born: e.target.value })} /></label>
         <b className="small">Sex, for the formula</b><div className="chips light" role="group" aria-label="Sex">{([['male', 'Male'], ['female', 'Female'], ['other', 'Rather not say']] as [Sex, string][]).map(([k, t]) => <button type="button" key={k} aria-pressed={k === f.sex} onClick={() => set({ ...f, sex: k })}>{t}</button>)}</div></section>
       <section className="card"><h2>How active are you?</h2>{pick(ACTIVITY, f.activity, (activity) => set({ ...f, activity }), 'Activity')}</section>
+      <section className="card"><h2>How do you like to eat?</h2><div className="seg" role="group" aria-label="Eating style">{([[false, 'A known style'], [true, 'My own split']] as const).map(([own, t]) => <button key={t} type="button" aria-pressed={own === (style === 'own')} onClick={() => setStyle(own ? 'own' : 'fit')}>{t}</button>)}</div>
+        {style === 'own' ? <OwnSplit v={split} set={setSplit} /> : chosen && <><div><b>{chosen.name}</b><p className="muted small">{chosen.aim}</p></div>{chosen.split ? <SplitBar s={chosen.split} /> : <p className="small">Protein by your body weight, 30% fat, the rest carbs</p>}</>}
+        <button type="button" className="second" onClick={() => setGuide(true)}>Compare styles and the research</button></section>
       {!welcome && <section className="card"><h2>Your real number</h2>{m.kcal ? <><p>Over the last {m.span} days you ate about {n0(m.eaten!)} kcal a day and your weight changed by {m.perWeek} kg a week. So you burn about <b>{n0(m.kcal)} kcal</b> a day.</p><p className="muted small">What you ate {m.perWeek! <= 0 ? 'plus' : 'minus'} {Math.abs(m.perWeek!)} kg × 7,700 kcal ÷ 7. It’s only as good as your food log. <Src k="measured" /></p>
         <button type="button" className="row tap tick" role="checkbox" aria-checked={useMine} onClick={() => setUseMine(!useMine)}><span className="check">{useMine && <Icon name="check" size={18} />}</span><div><b>Use this instead of the formula</b></div></button></>
         : <><p className="muted">A formula can only guess. After about {NEED.span} days of weigh-ins and food, Gradus can work out what you really burn.</p><div className="four"><span><b>{Math.min(m.span, NEED.span)}/{NEED.span}</b><span className="muted small">days apart</span></span><span><b>{Math.min(m.days, NEED.days)}/{NEED.days}</b><span className="muted small">food days</span></span><span><b>{Math.min(m.weighIns, NEED.weighIns)}/{NEED.weighIns}</b><span className="muted small">weigh-ins</span></span></div></>}</section>}
       {a?.stop && <section className="card"><p role="alert">{a.stop}</p></section>}
-      {a?.target ? <><section className="card result"><span>Your daily target</span><b className="d">{n0(a.target.kcal)} <small>kcal</small></b><div className="four"><span><b>{a.target.protein} g</b><span className="small">protein</span></span><span><b>{a.target.carbs} g</b><span className="small">carbs</span></span><span><b>{a.target.fat} g</b><span className="small">fat</span></span></div><button className="primary" onClick={saveAuto}>Use this target</button></section>
+      {a?.target ? <><section className="card result"><span>Your daily target</span><b className="d">{n0(a.target.kcal)} <small>kcal</small></b><div className="four"><span><b>{a.target.protein} g</b><span className="small">protein</span></span><span><b>{a.target.carbs} g</b><span className="small">carbs</span></span><span><b>{a.target.fat} g</b><span className="small">fat</span></span></div>{a.cautions?.map((x) => <p className="warn small" key={x}>{x}</p>)}<button className="primary" onClick={saveAuto}>Use this target</button></section>
         <details className="card" open={!welcome}><summary><h2>How it’s worked out</h2></summary>{a.lines.map((l) => <div className="calc" key={l.title}><div className="head"><b>{l.title}</b><b>{l.result}</b></div><p className="small sum">{l.sum}</p><p className="muted small">{l.why} {l.source && <Src k={l.source} />}</p></div>)}<p className="muted small">It follows your weight as you log it. A starting point for healthy adults, not medical advice. If you’re pregnant, breastfeeding, or have a health condition or a history of an eating disorder, get your numbers from a doctor or dietitian instead.</p></details></>
         : !a && <p className="muted small center">Answer the questions above to see your target.</p>}
     </>}

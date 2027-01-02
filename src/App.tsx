@@ -11,6 +11,7 @@ import { BodyScreen, MetricScreen, Profile } from './Profile';
 import { Progress } from './Progress';
 import { BackupReminder, Settings } from './Settings';
 import { Setup } from './Setup';
+import { StylesScreen } from './Styles';
 import { startSync, supabaseRemote, type SyncState } from './sync';
 import { DoneScreen, ExerciseScreen, SessionScreen, Today } from './Train';
 import type { Settings as TrainSettings } from './training';
@@ -52,7 +53,7 @@ function Home({ user, onOut }: { user: User; onOut: () => void }) {
     sync.current?.stop(); await sb.auth.signOut({ scope: 'local' }); await db.delete(); onOut();
   };
   const ctx: Ctx = { db, uid: user.id, saved: () => sync.current?.soon(), go, back: () => (history.state?.view ? history.back() : go({})) };
-  const food = { targets: <Setup ctx={ctx} />, slots: <SlotsScreen ctx={ctx} />, plan: <MealPlan ctx={ctx} />, mine: <MyFoods ctx={ctx} />, review: <Review ctx={ctx} />, add: <AddFood key={`${view.slot}${view.log}`} ctx={ctx} slot={view.slot ?? ''} day={view.day ?? ''} log={view.log} /> } as Record<string, React.ReactNode>;
+  const food = { targets: <Setup key={view.slot} ctx={ctx} style={view.slot} />, styles: <StylesScreen ctx={ctx} />, slots: <SlotsScreen ctx={ctx} />, plan: <MealPlan ctx={ctx} />, mine: <MyFoods ctx={ctx} />, review: <Review ctx={ctx} />, add: <AddFood key={`${view.slot}${view.log}`} ctx={ctx} slot={view.slot ?? ''} day={view.day ?? ''} log={view.log} /> } as Record<string, React.ReactNode>;
   const open = fresh && checked && !Object.keys(view).length ? <Setup ctx={ctx} welcome /> : view.food ? food[view.food] : view.activity ? <ActivityScreen key={view.activity} ctx={ctx} id={view.activity} day={view.day} /> : view.metric ? (view.metric === 'body' ? <BodyScreen ctx={ctx} /> : <MetricScreen key={view.metric} ctx={ctx} k={view.metric} />)
     : view.workout ? <WorkoutEditor key={view.workout} ctx={ctx} id={view.workout} />
     : view.session ? (view.done ? <DoneScreen ctx={ctx} id={view.session} /> : view.exercise ? <ExerciseScreen ctx={ctx} id={view.session} exerciseId={view.exercise} sync={label} replace={(v) => go(v, true)} /> : <SessionScreen ctx={ctx} id={view.session} sync={label} />) : null;
