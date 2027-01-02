@@ -1,3 +1,4 @@
+import { NewPassword, problem } from './password';
 import { useRef, useState, type FormEvent } from 'react';
 import { sb } from './auth';
 import { give, lastBackup, restoreBackup, saveBackup, setsCsv } from './backup';
@@ -23,21 +24,25 @@ export function Settings({ ctx, email, out }: { ctx: Ctx; email: string; out: ()
         <button className="quiet" onClick={() => file.current?.click()}>Restore from a backup</button>
         <input ref={file} type="file" accept=".json,application/json" hidden aria-label="Backup file" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void restore(f); }} />
         {msg && <p role="status" className={msg.bad ? 'bad' : ''}>{msg.text}</p>}</section>
-      <Password />
+      <Password email={email} />
       <section className="card"><p><span className="muted small">Logged in as</span><br />{email}</p><button className="quiet" onClick={out}>Log out</button></section>
     </>
   );
 }
 
-function Password() {
-  const [open, setOpen] = useState(false), [pw, setPw] = useState(''), [msg, setMsg] = useState<{ bad?: boolean; text: string } | null>(null), [busy, setBusy] = useState(false);
+function Password({ email }: { email: string }) {
+  const [open, setOpen] = useState(false), [old, setOld] = useState(''), [pw, setPw] = useState(''), [msg, setMsg] = useState<{ bad?: boolean; text: string } | null>(null), [busy, setBusy] = useState(false);
   const go = async (e: FormEvent) => {
     e.preventDefault(); setBusy(true); setMsg(null);
-    const { error } = await sb.auth.updateUser({ password: pw }); setBusy(false);
-    if (error) return setMsg({ bad: true, text: /fetch|network|load failed|session/i.test(error.message) ? 'You need a connection to change your password.' : error.message });
-    setPw(''); setOpen(false); setMsg({ text: 'Password changed.' });
+    const fail = (m: string) => { setBusy(false); setMsg({ bad: true, text: /fetch|network|load failed|session/i.test(m) ? 'You need a connection to change your password.' : /invalid login/i.test(m) ? 'Your current password isn’t right.' : /different from the old/i.test(m) ? 'That’s your current password. Choose a new one.' : m }); };
+    const wrong = await problem(pw); if (wrong) return fail(wrong);
+    // Someone holding an unlocked phone shouldn't be able to take over the account.
+    const check = await sb.auth.signInWithPassword({ email, password: old }); if (check.error) return fail(check.error.message);
+    const { error } = await sb.auth.updateUser({ password: pw, current_password: old }); if (error) return fail(error.message);
+    await sb.auth.signOut({ scope: 'others' });
+    setBusy(false); setOld(''); setPw(''); setOpen(false); setMsg({ text: 'Password changed. Your other devices will ask you to log in again.' });
   };
-  return <section className="card"><h2>Password</h2>{open ? <form className="edit" onSubmit={go}><label>New password (10 characters or more)<input type="password" autoComplete="new-password" minLength={10} required value={pw} onChange={(e) => setPw(e.target.value)} /></label><button className="primary" disabled={busy}>Save password</button><button type="button" className="quiet" onClick={() => setOpen(false)}>Cancel</button></form>
+  return <section className="card"><h2>Password</h2>{open ? <form className="edit" onSubmit={go}><label>Current password<input type="password" autoComplete="current-password" required value={old} onChange={(e) => setOld(e.target.value)} /></label><NewPassword value={pw} set={setPw} /><button className="primary" disabled={busy}>{busy ? 'One moment' : 'Save password'}</button><button type="button" className="quiet" onClick={() => setOpen(false)}>Cancel</button></form>
     : <button className="second" onClick={() => { setOpen(true); setMsg(null); }}>Change password</button>}{msg && <p role="status" className={msg.bad ? 'bad' : ''}>{msg.text}</p>}</section>;
 }
 

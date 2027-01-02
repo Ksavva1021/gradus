@@ -25,3 +25,11 @@ Every night the database copies all tables into the `backup` schema, which the a
 ## Foods from barcodes
 
 Product data comes from [Open Food Facts](https://world.openfoodfacts.org) under the Open Database License. Gradus keeps those foods in each person's own list and never copies them to the shared list.
+
+## Passwords and reset emails
+
+- A reset sends a one-time code, not a link. Mail scanners can't use it up, and people stay inside the installed app.
+- The answer is the same whether or not an email has an account. Entering a code only leads to choosing a new password, and saving it ends every login.
+- New passwords need 15 characters and are checked against known leaks. Only the first 5 characters of the hash are sent to [Pwned Passwords](https://haveibeenpwned.com/Passwords).
+- These rules run in the app. Set the same ones in Supabase, which is what enforces them: minimum length 15, code length 8, code lifetime 900 seconds, current password required for changes, and the "password changed" email on.
+- Send auth emails through a mail service on our own domain with SPF, DKIM and DMARC, using a key that can only send from that domain. Keep link and open tracking off.

@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityScreen, Calendar } from './Calendar';
-import { arrivedToSetPassword, lastUser, remember, sb, type User } from './auth';
+import { arrivedToSetPassword, hasSession, lastUser, leaving, logOut, mustChoose, remember, sb, type User } from './auth';
 import { GradusDB } from './db';
 import { AddFood, FoodPage, MealPlan, MyFoods, Review, SlotsScreen } from './Food';
 import { Icon, type IconName } from './icons';
@@ -19,17 +19,19 @@ import { useView, type Ctx } from './ui';
 
 export function App() {
   const [user, setUser] = useState<User | null>(lastUser);
-  const [choosing, setChoosing] = useState(arrivedToSetPassword);
+  const [choosing, choose] = useState(arrivedToSetPassword), [ended, setEnded] = useState('');
+  const setChoosing = (on: boolean) => { mustChoose(on); choose(on); }, drop = () => { remember(null); setUser(null); };
   useEffect(() => {
     const { data } = sb.auth.onAuthStateChange((event, s) => {
       if (event === 'PASSWORD_RECOVERY') setChoosing(true);
       if (s) { const u = { id: s.user.id, email: s.user.email ?? '' }; remember(u); setUser((old) => (old?.id === u.id ? old : u)); }
-      // No session while offline is normal, so only an explicit log out clears the person.
+      // No session while offline is normal. When the server has ended the login, ask for it again and keep everything stored on this device.
+      else if ((event === 'SIGNED_OUT' || event === 'INITIAL_SESSION') && !leaving && !hasSession()) { const was = lastUser(); if (was) { setEnded(was.email); drop(); } }
     });
     return () => data.subscription.unsubscribe();
   }, []);
-  if (choosing || !user) return <Login setPassword={choosing && !!user} onDone={() => setChoosing(false)} />;
-  return <Home key={user.id} user={user} onOut={() => { remember(null); setUser(null); }} />;
+  if (choosing || !user) return <Login setPassword={choosing && !!user} ended={ended} email={user?.email} onDone={() => { setChoosing(false); setEnded(''); }} onSaved={() => { setChoosing(false); drop(); }} />;
+  return <Home key={user.id} user={user} onOut={drop} />;
 }
 
 const TABS: [string, IconName][] = [['Today', 'home'], ['Training', 'weight'], ['Food', 'food'], ['Progress', 'progress'], ['Profile', 'person']];
@@ -50,7 +52,7 @@ function Home({ user, onOut }: { user: User; onOut: () => void }) {
   const label = state === 'offline' ? (waiting ? `Offline, ${waiting} saved here` : 'Offline') : state === 'error' ? 'Couldn’t sync, will retry' : waiting || state === 'syncing' ? 'Syncing' : 'Synced';
   const out = async () => {
     if (waiting && !confirm(`${waiting} change${waiting > 1 ? 's haven’t' : ' hasn’t'} reached the cloud yet and will be lost. Log out anyway?`)) return;
-    sync.current?.stop(); await sb.auth.signOut({ scope: 'local' }); await db.delete(); onOut();
+    sync.current?.stop(); await logOut('local'); await db.delete(); onOut();
   };
   const ctx: Ctx = { db, uid: user.id, saved: () => sync.current?.soon(), go, back: () => (history.state?.view ? history.back() : go({})) };
   const food = { targets: <Setup key={view.slot} ctx={ctx} style={view.slot} />, styles: <StylesScreen ctx={ctx} />, slots: <SlotsScreen ctx={ctx} />, plan: <MealPlan ctx={ctx} />, mine: <MyFoods ctx={ctx} />, review: <Review ctx={ctx} />, add: <AddFood key={`${view.slot}${view.log}`} ctx={ctx} slot={view.slot ?? ''} day={view.day ?? ''} log={view.log} /> } as Record<string, React.ReactNode>;
