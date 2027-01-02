@@ -21,6 +21,16 @@ export const supabaseRemote = (sb: SupabaseClient): Remote => ({
   },
 });
 
+const sorted = (v: unknown): unknown => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, sorted(x)])) : v ?? null);
+const alike = (a: unknown, b: unknown) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
+/** Settings edited here and elsewhere: each field keeps its own latest edit. */
+function mergeSettings(mine: Row, theirs: Row): Row {
+  const newer = Date.parse(mine.updated_at) > Date.parse(theirs.updated_at), out: Row = { ...theirs, dirty: 0 }, changes: Row['changes'] = {};
+  for (const [k, c] of Object.entries(mine.changes ?? {})) if (newer || ('was' in c && alike(c.was, theirs[k]))) { out[k] = mine[k]; changes[k] = { was: theirs[k] }; }
+  if (!Object.keys(changes).length) return out;
+  return { ...out, changes, dirty: 1, updated_at: new Date(Math.max(Date.parse(mine.updated_at), Date.parse(theirs.updated_at) + 1)).toISOString() };
+}
+
 async function pullAll(db: GradusDB, remote: Remote) {
   for (const t of PULLS) {
     const key = `pulled:${t}`;
@@ -33,7 +43,8 @@ async function pullAll(db: GradusDB, remote: Remote) {
         for (const { synced_at, user_id: _, ...r } of page) {
           const mine = await db.rows(t).get(r.id as string);
           const keepMine = mine?.dirty && Date.parse(mine.updated_at) > Date.parse(r.updated_at as string);
-          if (!keepMine) await db.rows(t).put({ ...r, dirty: 0 } as Row);
+          if (t === 'settings' && mine?.dirty && mine.changes) await db.rows(t).put(mergeSettings(mine, r as Row));
+          else if (!keepMine) await db.rows(t).put({ ...r, dirty: 0 } as Row);
           if (!newest || Date.parse(synced_at) > Date.parse(newest)) newest = synced_at;
         }
       });
@@ -41,23 +52,40 @@ async function pullAll(db: GradusDB, remote: Remote) {
     }
     if (newest) await db.meta.put({ key, value: newest });
   }
+  await db.meta.put({ key: 'first', value: 'done' });
 }
 
+/** What goes to the server. For settings only the fields edited here, so the rest stays as it is there. */
+function parcel({ dirty: _, changes, ...r }: Row): Row {
+  return changes ? { id: r.id, updated_at: r.updated_at, deleted: r.deleted, ...Object.fromEntries(Object.keys(changes).map((k) => [k, r[k] ?? null])) } : r as Row;
+}
+/** The database refused the contents of a row, as opposed to being unreachable. */
+const refused = (e: unknown) => /^(22|23)/.test(String((e as { code?: string })?.code ?? ''));
+
 async function pushAll(db: GradusDB, remote: Remote) {
+  let problem: unknown;
   for (const t of TABLES) {
     const waiting = await db.rows(t).where('dirty').equals(1).toArray();
     for (let i = 0; i < waiting.length; i += PAGE) {
-      const batch = waiting.slice(i, i + PAGE);
-      await remote.push(t, batch.map(({ dirty: _, ...r }) => r as Row));
+      let batch = waiting.slice(i, i + PAGE);
+      try { await remote.push(t, batch.map(parcel)); }
+      catch (e) {
+        if (!refused(e)) throw e;
+        // One impossible number shouldn't hold back everything else: send them one by one and leave only the bad one waiting.
+        const sent: Row[] = []; problem = e;
+        for (const r of batch) try { await remote.push(t, [parcel(r)]); sent.push(r); } catch (x) { if (!refused(x)) throw x; }
+        batch = sent;
+      }
       await db.transaction('rw', db.table(t), async () => {
         for (const sent of batch) {
           const now = await db.rows(t).get(sent.id);
           // Edited again while we were sending: leave it waiting.
-          if (now && now.updated_at === sent.updated_at) await db.rows(t).update(sent.id, { dirty: 0 });
+          if (now && now.updated_at === sent.updated_at) { const { changes: _, ...clean } = now; await db.rows(t).put({ ...clean, dirty: 0 }); }
         }
       });
     }
   }
+  if (problem) throw problem;
 }
 
 export async function syncOnce(db: GradusDB, remote: Remote) {

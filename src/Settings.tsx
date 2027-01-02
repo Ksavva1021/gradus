@@ -9,11 +9,10 @@ const when = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: '
 
 export function Settings({ ctx, email, out }: { ctx: Ctx; email: string; out: () => void }) {
   const s = useSettings(ctx), file = useRef<HTMLInputElement>(null), [msg, setMsg] = useState<{ bad?: boolean; text: string } | null>(null), [last, setLast] = useState(lastBackup);
-  const run = async (f: () => Promise<string | null>) => { setMsg(null); try { const t = await f(); if (t) setMsg({ text: t }); } catch (e) { setMsg({ bad: true, text: (e as Error).message }); } setLast(lastBackup()); };
+  const run = async (f: () => Promise<string | null>) => { setMsg(null); try { const t = await f(); if (t) setMsg({ text: t }); } catch (e) { setMsg({ bad: true, text: (e as Error).name === 'NotAllowedError' ? 'The phone didn’t allow that. Please try again.' : (e as Error).message }); } setLast(lastBackup()); };
   const restore = (f: File) => run(async () => {
-    if (!confirm('Put everything in this backup back as it was? Changes you made to those entries since then are undone. Newer workouts and meals stay.')) return null;
-    const n = await restoreBackup(ctx.db, ctx.uid, await f.text()); ctx.saved();
-    return n ? `Restored ${n} ${n === 1 ? 'entry' : 'entries'}.` : 'Everything in that backup is already here.';
+    const n = await restoreBackup(ctx.db, ctx.uid, await f.text(), () => confirm('Put everything in this backup back as it was? Changes you made to those entries since then are undone. Newer workouts and meals stay.')); ctx.saved();
+    return n === null ? null : n ? `Restored ${n} ${n === 1 ? 'entry' : 'entries'}.` : 'Everything in that backup is already here.';
   });
   return (
     <>
@@ -42,15 +41,16 @@ function Password({ email }: { email: string }) {
     await sb.auth.signOut({ scope: 'others' });
     setBusy(false); setOld(''); setPw(''); setOpen(false); setMsg({ text: 'Password changed. Your other devices will ask you to log in again.' });
   };
-  return <section className="card"><h2>Password</h2>{open ? <form className="edit" onSubmit={go}><label>Current password<input type="password" autoComplete="current-password" required value={old} onChange={(e) => setOld(e.target.value)} /></label><NewPassword value={pw} set={setPw} /><button className="primary" disabled={busy}>{busy ? 'One moment' : 'Save password'}</button><button type="button" className="quiet" onClick={() => setOpen(false)}>Cancel</button></form>
+  return <section className="card"><h2>Password</h2>{open ? <form className="edit" onSubmit={go}><label>Current password<input type="password" autoComplete="current-password" required value={old} onChange={(e) => setOld(e.target.value)} /></label><NewPassword value={pw} set={setPw} /><button className="primary" disabled={busy}>{busy ? 'One moment' : 'Save password'}</button><button type="button" className="quiet" onClick={() => { setOpen(false); setOld(''); setPw(''); setMsg(null); }}>Cancel</button></form>
     : <button className="second" onClick={() => { setOpen(true); setMsg(null); }}>Change password</button>}{msg && <p role="status" className={msg.bad ? 'bad' : ''}>{msg.text}</p>}</section>;
 }
 
 const DAY = 864e5;
 /** The free database keeps no backups of its own, so ask once a month. */
 export function BackupReminder({ ctx }: { ctx: Ctx }) {
+  const [bad, setBad] = useState(false);
   const sessions = useSessions(ctx.db), [hide, setHide] = useState(() => { try { return Date.now() < Number(localStorage.getItem('gradus-snooze') ?? 0); } catch { return false; } });
   const first = sessions?.filter((s) => !s.imported && s.finished_at).map((s) => s.started_at).sort()[0], since = lastBackup() ?? first;
   if (hide || !since || Date.now() - Date.parse(since) < 30 * DAY) return null;
-  return <section className="card"><b>Time for a backup</b><p className="muted small">Your last one is over a month old, or you haven’t made one yet.</p><div className="two gap"><button className="second" onClick={async () => { if (await saveBackup(ctx.db, ctx.uid)) setHide(true); }}>Save a backup</button><button className="quiet" onClick={() => { try { localStorage.setItem('gradus-snooze', String(Date.now() + 7 * DAY)); } catch { /* asks again next time */ } setHide(true); }}>Later</button></div></section>;
+  return <section className="card"><b>Time for a backup</b><p className="muted small">Your last one is over a month old, or you haven’t made one yet.</p><div className="two gap"><button className="second" onClick={async () => { setBad(false); try { if (await saveBackup(ctx.db, ctx.uid)) setHide(true); } catch { setBad(true); } }}>Save a backup</button><button className="quiet" onClick={() => { try { localStorage.setItem('gradus-snooze', String(Date.now() + 7 * DAY)); } catch { /* asks again next time */ } setHide(true); }}>Later</button></div>{bad && <p className="bad small" role="alert">That didn’t work. Try again, or save it from Profile on a computer.</p>}</section>;
 }

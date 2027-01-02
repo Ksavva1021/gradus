@@ -122,9 +122,9 @@ test('the schedule: missed days wait, swaps keep the other workout, skips drop i
   expect(run([s('a', '2027-01-01')], [m('2027-01-02', 'rest')], '2027-01-02', '2027-01-02', '2027-01-03')).toBe('rest:- planned:b');
   // An unfinished workout is shown as such and doesn't count as done.
   expect(run([s('a', '2027-01-01'), s('b', '2027-01-02', { finished_at: null })], [], '2027-01-03', '2027-01-02', '2027-01-03')).toBe('open:b planned:b');
-  // A new cycle today leaves the past as it was and carries on after the last workout.
+  // A new cycle today leaves the past as it was, keeps what was waiting, and carries on from there. Before: after the last workout.
   const two = withCycle(undefined, cycle, ['x', 'b', 'a', 'y'], '2027-01-03');
-  expect(run([s('a', '2027-01-01')], [], '2027-01-03', '2027-01-01', '2027-01-04', two)).toBe('done:a missed:b planned:y planned:x');
+  expect(run([s('a', '2027-01-01')], [], '2027-01-03', '2027-01-01', '2027-01-04', two)).toBe('done:a missed:b planned:b planned:a');
   expect(withCycle(two, [], ['z'], '2027-01-03')).toHaveLength(2);
   // The same workout twice in a cycle
   expect(run([s('a', '2027-01-01'), s('b', '2027-01-02')], [], '2027-01-03', '2027-01-03', '2027-01-04', [{ from: '', cycle: ['a', 'b', 'a', 'c'] }])).toBe('planned:a planned:c');
@@ -263,4 +263,62 @@ test('nightly backup: one person can be put back, nobody else is touched, and th
   // Old days go, recent ones and Sundays stay.
   await pg.exec(`insert into backup.snapshots select d::date, 'x', 0, '[]' from generate_series(current_date - 80, current_date - 1, interval '1 day') d; select backup.take()`);
   const kept = (await pg.query<any>(`select (current_date - taken) as age, extract(isodow from taken)::int as dow from backup.snapshots where tbl = 'x'`)).rows; expect(Math.max(...kept.map((x) => x.age))).toBeLessThanOrEqual(56); expect(kept.every((x) => x.age <= 14 || x.dow === 7)).toBe(true); expect(kept.filter((x) => x.age <= 14)).toHaveLength(14);
+});
+
+test('two devices changing different settings keep both, and an empty device wipes nothing', async () => {
+  const phone = device(), pc = device(), late = device(), r = remote(ME);
+  await phone.save('settings', { id: ME, unit: 'kg', cycle: ['a', null], height_cm: 178, targets: { steps: 1, water: 2 } });
+  await syncOnce(phone, r); await syncOnce(pc, r);
+  await phone.save('settings', { id: ME, cycle: ['a', null, null] }); await syncOnce(phone, r);
+  await pc.save('settings', { id: ME, unit: 'lb' }); await syncOnce(pc, r); await syncOnce(phone, r);
+  await late.save('settings', { id: ME, height_cm: 181 }); await syncOnce(late, r); await syncOnce(phone, r); await syncOnce(pc, r);
+  for (const d of [phone, pc, late]) expect(await d.rows('settings').get(ME)).toMatchObject({ unit: 'lb', cycle: ['a', null, null], height_cm: 181, targets: { water: 2, steps: 1 }, dirty: 0 });
+  // The same setting on both: the newest edit wins, also when the older one arrives last.
+  await phone.save('settings', { id: ME, unit: 'kg' }); await new Promise((ok) => setTimeout(ok, 5)); await pc.save('settings', { id: ME, unit: 'lb', height_cm: 180 }); await pc.save('settings', { id: ME, unit: 'lb' });
+  await syncOnce(pc, r); await syncOnce(phone, r); await syncOnce(pc, r);
+  expect((await pc.rows('settings').get(ME))?.height_cm).toBe(180); expect((await phone.rows('settings').get(ME))?.unit).toBe((await pc.rows('settings').get(ME))?.unit);
+});
+test('settings left unsent by an older version are still sent whole after an update', async () => {
+  const d = device(), r = remote(ME); await d.save('settings', { id: ME, unit: 'kg', cycle: ['a'] }); await syncOnce(d, r);
+  const row = (await d.rows('settings').get(ME))!; await d.rows('settings').put({ ...row, cycle: ['a', null, null], dirty: 1, updated_at: new Date(Date.parse(row.updated_at) + 1).toISOString() });
+  await d.save('settings', { id: ME, unit: 'lb' }); await syncOnce(d, r); const pc = device(); await syncOnce(pc, r);
+  expect(await pc.rows('settings').get(ME)).toMatchObject({ unit: 'lb', cycle: ['a', null, null] });
+});
+test('one impossible number does not hold back the rest', async () => {
+  const d = device(), r = remote(ME), food = { basis: 'g', kcal: 100, protein: 1, carbs: 1, fat: 1 };
+  await d.save('foods', { ...food, name: 'Bad', fibre: 150 }); await d.save('foods', { ...food, name: 'Good', fibre: 1 });
+  await expect(syncOnce(d, r)).rejects.toThrow(); expect(await d.pending()).toBe(1);
+  const pc = device(); await syncOnce(pc, r); expect((await pc.rows('foods').toArray()).map((f) => f.name)).toEqual(['Good']);
+  const { check } = await import('../src/food'), f = { ...food, name: 'Oats', brand: null, fibre: 1, serving: null, serving_name: null } as const;
+  expect(check({ ...f, basis: 'g', fibre: 150 }).stop).toHaveLength(1); expect(check({ ...f, basis: 'g', serving: 6000 }).stop).toHaveLength(1);
+});
+test('editing the cycle and putting it back changes nothing, and adding to it keeps your place', async () => {
+  const { schedule, withCycle } = await import('../src/schedule');
+  const s = (w: string, day: string) => ({ id: day, workout_id: w, name: w, day, started_at: `${day}T10:00:00Z`, finished_at: `${day}T11:00:00Z`, deleted: false, updated_at: '' }) as any;
+  const plan = (c: any, done: any[], now: string, to: string) => [...schedule(c, done, [], now, to, now).values()].map((d) => d.plan);
+  const c = ['u', null, 'l', 'f', null], done = [s('u', '2027-01-01')], now = '2027-01-03', to = '2027-01-06', was = plan([{ from: '', cycle: c }], done, now, to);
+  expect(was).toEqual(['l', 'f', null, 'u']);
+  const more = withCycle(undefined, c, [...c, null], now); expect(withCycle(more, [...c, null], c, now)).toHaveLength(1);
+  expect(plan(more, done, now, to)).toEqual(['l', 'f', null, null]);
+  const twice = ['a', 'b', 'a', 'f'], three = [s('a', '2027-01-01'), s('b', '2027-01-02'), s('a', '2027-01-03')];
+  expect(plan(withCycle(undefined, twice, [...twice, null], '2027-01-04'), three, '2027-01-04', '2027-01-05')).toEqual(['f', null]);
+});
+test('numbers as people type them', async () => {
+  const { read, num, odd, oddBig, minutes } = await import('../src/training');
+  expect([read('7,5'), read('7.5'), read(' 80 '), read('')]).toEqual([7.5, 7.5, 80, null]);
+  expect([num('10,000', true), num('1.500', true), num('8 450', true), num('1,5', true)]).toEqual([10000, 1500, 8450, 1.5]);
+  expect([odd('abc'), odd('-5'), odd('7:30'), odd('1 000'), odd('12', '7,5', '')]).toEqual([true, true, true, true, false]); expect([num('0,125', true), oddBig('1 000')]).toEqual([0.125, false]);
+  expect([minutes('45'), minutes('45:30'), minutes('1:05:00')]).toEqual([45, 45.5, 65]);
+});
+test('changing the type there and back keeps the numbers, and older workouts look back, not ahead', async () => {
+  const { changeKind, lastTime } = await import('../src/training'), d = device(), ex = async (id: string) => (await d.rows('exercises').get(id)) as any;
+  const e = await d.save('exercises', { name: 'Press', kind: 'level', unit: null }), day = (n: number) => `2027-01-0${n}`;
+  for (const n of [1, 2, 3]) { await d.save('sessions', { id: `s${n}`, workout_id: 'w', day: day(n), started_at: `${day(n)}T10:00:00Z` }); await d.save('sets', { session_id: `s${n}`, exercise_id: e.id, position: 1, level: n + 3, kg: null, reps: 8 }); }
+  for (const k of ['body', 'level', 'weight', 'level'] as const) await changeKind(d, await ex(e.id), k, 'lb');
+  expect((await d.rows('sets').toArray()).map((s) => s.level).sort()).toEqual([4, 5, 6]);
+  expect((await lastTime(d, e.id, 'w', 's2', `${day(2)}T10:00:00Z`))?.session.id).toBe('s1'); expect(await lastTime(d, e.id, 'w', 's1', `${day(1)}T10:00:00Z`)).toBeNull();
+});
+test('meal names survive a trip to numbers and back', async () => {
+  const { relabel, isNumbered } = await import('../src/food'), l = [['a', 'Breakfast', 'main'], ['b', 'Work canteen', 'main'], ['c', 'Dinner', 'main'], ['d', 'Snacks', 'snack']].map(([id, name, kind]) => ({ id, name, kind })) as any;
+  const n = relabel(l, 'numbers'); expect(isNumbered(n)).toBe(true); expect(isNumbered(l)).toBe(false); expect(relabel(n, 'names')).toEqual(l);
 });

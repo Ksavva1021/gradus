@@ -7,7 +7,8 @@ export type TableName = (typeof PULLS)[number];
 export type Kind = 'weight' | 'level' | 'body' | 'cardio';
 export type Unit = 'kg' | 'lb';
 /** dirty = 1 means saved on this device but not yet confirmed by the server. */
-export interface Row { id: string; updated_at: string; deleted: boolean; dirty?: 0 | 1; [k: string]: unknown }
+/** changes: only on the settings row. Which fields were edited here since the last sync, and what they said before. */
+export interface Row { id: string; updated_at: string; deleted: boolean; dirty?: 0 | 1; changes?: Record<string, { was?: unknown }>; [k: string]: unknown }
 export interface Exercise extends Row { name: string; kind: Kind; unit: Unit | null }
 
 export class GradusDB extends Dexie {
@@ -32,9 +33,19 @@ export class GradusDB extends Dexie {
       // Never go back in time, even if this device's clock is behind the one that made the last edit.
       const at = Math.max(Date.now(), old ? Date.parse(old.updated_at) + 1 : 0);
       const next = { deleted: false, ...old, ...row, id, updated_at: new Date(at).toISOString(), dirty: 1 } as Row;
+      // All settings share one row, so remember which ones changed. Two devices editing different settings then don't undo each other.
+      // A row left unsent by an older version has no such list. It keeps being sent whole.
+      if (t === 'settings' && !(old?.dirty && !old.changes)) {
+        next.changes = { ...(old?.dirty ? old.changes : {}) };
+        for (const k of Object.keys(row)) if (k !== 'id' && !next.changes[k]) next.changes[k] = old ? { was: old[k] } : {};
+      }
       await this.rows(t).put(next);
       return next;
     });
+  }
+  /** Edit what is stored now, not what the screen last showed. Two quick edits then both count. */
+  async change<T extends Row>(t: TableName, id: string, f: (now: T | undefined) => Partial<T> | null) {
+    return this.transaction('rw', this.table(t), async () => { const p = f(await this.rows<T>(t).get(id)); return p && this.save(t, { ...p, id }); });
   }
   remove(t: TableName, id: string) { return this.save(t, { id, deleted: true }); }
   async pending() {

@@ -61,7 +61,7 @@ function ExerciseChart({ e, unit, sets, sessions, picker }: { e: Exercise; unit:
         {m.key === 'max' && <p className="muted small">An estimate from your weight and reps, not a lift you have to try.</p>}
         {full.length > 12 && <button className="quiet" onClick={() => setAll(!all)}>{all ? 'Show last 12 weeks' : 'Show everything'}</button>}
       </section>
-      <section className="card"><h2>Every time you did it</h2>{history.slice(0, more ? 60 : 4).map((s) => <div className="past" key={s.id}><b>{s.imported ? 'From your log book' : short(s.day)}<span className="muted small">{s.name}</span></b>
+      <section className="card"><h2>Every time you did it</h2>{history.slice(0, more ? undefined : 4).map((s) => <div className="past" key={s.id}><b>{s.imported ? 'From your log book' : short(s.day)}<span className="muted small">{s.name}</span></b>
         {sets.filter((x) => x.session_id === s.id).sort((a, b) => a.position - b.position).map((x) => <p key={x.id}><span>{describe(x, e, unit)}</span>{x.note && <span className="was small">{x.note}</span>}</p>)}</div>)}{history.length > 4 && <button className="quiet" onClick={() => setMore(!more)}>{more ? 'Show less' : 'Show more'}</button>}</section>
     </>
   );
@@ -85,7 +85,7 @@ function BodyProgress({ ctx }: { ctx: Ctx }) {
   const keys = [...DEFS.filter((d) => d.group !== 'daily'), ...b.trackers.filter((t) => t.name).map((t) => defOf(t.key, b.trackers)!)], has = keys.filter((d) => latest(b.readings, d.key)), goals = b.trackers.filter((t) => t.goal != null && defOf(t.key, b.trackers));
   const own = keys.filter((d) => d.group === 'own' && !has.includes(d));
   return <div className="cols"><div>
-      <section className="card"><h2>Your goals</h2>{!goals.length && <p className="muted">None yet. Open anything you track and set a goal, and it shows up here.</p>}{goals.map((t) => { const d = defOf(t.key, b.trackers)!; return <button className="goal-row" key={t.id} onClick={() => ctx.go({ metric: t.key })}><span className="small muted">{d.name}</span><GoalBar d={d} t={t} now={latest(b.readings, t.key)} unit={b.unit} /></button>; })}</section>
+      <section className="card"><h2>Your goals</h2>{!goals.length && <p className="muted">None yet. Open anything you track and set a goal, and it shows up here.</p>}{goals.map((t) => { const d = defOf(t.key, b.trackers)!; return <button className="goal-row" key={t.id} onClick={() => ctx.go({ metric: t.key })}><span className="small muted">{d.name}</span><GoalBar d={d} t={t} now={latest(b.readings, t.key)} first={b.readings.filter((r) => r.metric === t.key).sort((x, y) => x.day.localeCompare(y.day))[0]} unit={b.unit} /></button>; })}</section>
       <button className="card link" onClick={() => ctx.go({ metric: 'body' })}><div><h2>Measure your body</h2><p className="muted small">See where to put the tape.</p></div><Icon name="ruler" size={28} /></button>
     </div><div>
       <section className="card"><h2>What you track</h2>{!has.length && !own.length && <p className="muted">Nothing recorded yet. Start with your weight or a measurement.</p>}

@@ -3,7 +3,7 @@
 A private workout and meal tracker for iPhone and PC. It works offline: everything is saved on the device first, then synced to Supabase.
 
 - `src/db.ts`: on-device storage
-- `src/sync.ts`: two-way sync, where the latest edit wins
+- `src/sync.ts`: two-way sync, where the latest edit wins. Settings are merged one by one, so two devices changing different settings keep both
 - `supabase/migrations`: database tables and privacy rules
 - `npm test`: runs the sync and privacy tests against a real Postgres
 - `npm run dev`: runs the app locally

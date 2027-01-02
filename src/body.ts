@@ -1,7 +1,7 @@
 import type { Row, Unit } from './db';
 import { addDays, type Mark } from './schedule';
 import { dayId, short, weekOf, type Point } from './stats';
-import type { SetRow } from './training';
+import { today, type SetRow } from './training';
 import type { Ctx } from './ui';
 
 export interface Reading extends Row { day: string; metric: string; value: number }
@@ -33,9 +33,13 @@ export const defOf = (key: string, trackers: Tracker[]): Def | undefined => DEFS
 
 const r1 = (n: number, p = 1) => Math.round(n * 10 ** p) / 10 ** p;
 /** Stored in kg and cm. Someone who works in lb sees lb and inches. */
-export const unitOf = (d: Def, u: Unit) => (u === 'lb' ? ({ kg: 'lb', cm: 'in' } as Record<string, string>)[d.unit] ?? d.unit : d.unit);
-export const out = (v: number, d: Def, u: Unit) => (u === 'lb' && d.unit === 'kg' ? r1(v * 2.20462262) : u === 'lb' && d.unit === 'cm' ? r1(v / 2.54) : r1(v, 2));
-export const into = (v: number, d: Def, u: Unit) => (u === 'lb' && d.unit === 'kg' ? r1(v / 2.20462262, 4) : u === 'lb' && d.unit === 'cm' ? r1(v * 2.54, 4) : v);
+export const unitOf = (d: Def, u: Unit) => (u === 'lb' && d.group !== 'own' ? ({ kg: 'lb', cm: 'in' } as Record<string, string>)[d.unit] ?? d.unit : d.unit);
+/** Things people invent themselves keep the unit they typed. */
+const us = (d: Def, u: Unit) => u === 'lb' && d.group !== 'own';
+export const out = (v: number, d: Def, u: Unit) => (us(d, u) && d.unit === 'kg' ? r1(v * 2.20462262) : us(d, u) && d.unit === 'cm' ? r1(v / 2.54) : r1(v, 2));
+/** "72.5 kg", but "7 (1–10)" when the unit is really a scale. */
+export const withUnit = (n: string, un: string) => (!un ? n : /^\d/.test(un) ? `${n} (${un})` : `${n} ${un}`);
+export const into = (v: number, d: Def, u: Unit) => (us(d, u) && d.unit === 'kg' ? r1(v / 2.20462262, 4) : us(d, u) && d.unit === 'cm' ? r1(v * 2.54, 4) : v);
 
 export const bmi = (kg: number, cm: number) => r1(kg / (cm / 100) ** 2);
 export const latest = (l: Reading[], key: string) => l.filter((r) => r.metric === key).sort((a, b) => b.day.localeCompare(a.day))[0];
@@ -49,12 +53,20 @@ export async function log({ db, uid, saved }: Ctx, metric: string, day: string, 
   if (value === null) { if (await db.rows('readings').get(id)) await db.remove('readings', id); } else await db.save('readings', { id, day, metric, value, deleted: false });
   saved();
 }
+/** Adds to what is stored, so quick taps all count. */
+export async function addTo({ db, uid, saved }: Ctx, metric: string, day: string, by: number, top: number) {
+  const row = await db.change<Reading>('readings', await dayId(`${uid}:${metric}`, day), (r) => ({ day, metric, value: Math.min((r && !r.deleted ? Number(r.value) : 0) + by, top), deleted: false }));
+  saved(); return Number(row?.value ?? 0);
+}
+const at = (day: string) => Date.parse(`${day}T12:00:00Z`) / 864e5;
+/** With the year, once it's not this year. */
+export const full = (day: string) => (day.slice(0, 4) === today().slice(0, 4) ? short(day) : `${short(day)} ${day.slice(0, 4)}`);
 /** Every reading, or one average per week once there are too many to tell apart. */
 export function series(l: { day: string; value: number }[], from: string): Point[] {
   const x = l.filter((r) => r.day >= from).sort((a, b) => a.day.localeCompare(b.day));
-  if (x.length <= 31) return x.map((r) => ({ label: short(r.day), long: short(r.day), value: r.value }));
+  if (x.length <= 31) return x.map((r) => ({ label: short(r.day), long: full(r.day), value: r.value, at: at(r.day) }));
   const w = new Map<string, number[]>(); for (const r of x) w.set(weekOf(r.day), [...(w.get(weekOf(r.day)) ?? []), r.value]);
-  return [...w].map(([k, v]) => ({ label: short(k), long: `Average, week of ${short(k)}`, value: r1(v.reduce((a, b) => a + b, 0) / v.length) }));
+  return [...w].map(([k, v]) => ({ label: short(k), long: `Average, week of ${full(k)}`, at: at(k), value: r1(v.reduce((a, b) => a + b, 0) / v.length) }));
 }
 
 export const SPORTS: [string, string, 'run' | 'walk' | 'bike' | 'swim' | 'cardio'][] = [['run', 'Run', 'run'], ['walk', 'Walk', 'walk'], ['cycle', 'Cycling', 'bike'], ['swim', 'Swim', 'swim'], ['hike', 'Hike', 'walk'], ['row', 'Rowing', 'cardio'], ['machine', 'Cardio machine', 'cardio'], ['sport', 'Sport', 'run'], ['other', 'Something else', 'cardio']];

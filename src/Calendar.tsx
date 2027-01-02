@@ -4,8 +4,8 @@ import { Icon, type IconName } from './icons';
 import { addDays, schedule, type DayInfo, type Label, type Mark, type Status } from './schedule';
 import { dayId, weekOf } from './stats';
 import { Targets } from './Targets';
-import { num, today, type Workout } from './training';
-import { Bar, useAll, useSessions, useSettings, useWorkouts, type Ctx } from './ui';
+import { minutes, num, odd, today, type Workout } from './training';
+import { Bar, Field, useAll, useOnce, useSessions, useSettings, useWorkouts, type Ctx } from './ui';
 
 export const LABEL: Record<Label, [string, IconName]> = {
   done: ['Trained', 'weight'], open: ['Not finished', 'weight'], planned: ['Planned', 'weight'], rest: ['Rest', 'moon'], missed: ['Missed', 'close'],
@@ -15,7 +15,9 @@ export function useDays(ctx: Ctx, from: string, to: string) {
   const sessions = useSessions(ctx.db), workouts = useWorkouts(ctx.db), settings = useSettings(ctx), marks = useAll<Mark>(ctx.db, 'day_marks'), now = today();
   if (!sessions || !workouts || !settings.ready || !marks) return null;
   const cycles = settings.cycles.map((c, i, l) => (i === l.length - 1 ? { ...c, cycle: c.cycle.filter((id) => id === null || workouts.some((w) => w.id === id)) } : c));
-  return { days: schedule(cycles, sessions, marks, from, to, now), sessions, workouts, settings, marks, now };
+  // A day moved to a workout that was deleted since goes back to the plan.
+  const valid = marks.map((m) => (m.workout_id && !workouts.some((w) => w.id === m.workout_id) ? { ...m, workout_id: null } : m));
+  return { days: schedule(cycles, sessions, valid, from, to, now), sessions, workouts, settings, marks: valid, now };
 }
 const nameOf = (id: string | null | undefined, l: Workout[], i?: DayInfo) => (id === null ? 'Rest' : l.find((w) => w.id === id)?.name ?? i?.sessions[0]?.name ?? '');
 export const dayTitle = (i: DayInfo, l: Workout[]) => (i.sessions.length ? i.sessions.map((s) => s.name).join(', ') : ['injury', 'sick', 'away', 'rest', 'none'].includes(i.label) ? LABEL[i.label][0] : nameOf(i.plan, l, i) || LABEL[i.label][0]);
@@ -61,25 +63,31 @@ export function Calendar({ ctx, start }: { ctx: Ctx; start?: string }) {
         </section>
       </div>
       <div>
-        <Day key={sel} ctx={ctx} i={d.days.get(sel)!} moved={moved(sel)} workouts={d.workouts} now={now} />
-        {next.length > 0 && d.workouts.length > 0 && <section className="card"><h2>Coming up</h2>{next.map((i) => <button className="row tap slim" key={i.day} onClick={() => { setSel(i.day); setMonth(i.day.slice(0, 7)); }}><span className="muted when">{say(i.day, { weekday: 'short', day: 'numeric' })}</span><div><b>{dayTitle(i, d.workouts)}</b></div>{i.changed && <span className="small was">Changed</span>}<Icon name="change" size={18} /></button>)}<p className="muted small">Tap a day to change it. A workout you move earlier swaps places; nothing gets lost.</p></section>}
+        <Day key={sel} marks={d.marks} ctx={ctx} i={d.days.get(sel)!} moved={moved(sel)} workouts={d.workouts} now={now} />
+        {next.length > 0 && d.workouts.length > 0 && <section className="card"><h2>Coming up</h2>{next.map((i) => <button className="row tap slim" key={i.day} onClick={() => { setSel(i.day); setMonth(i.day.slice(0, 7)); }}><span className="muted when">{say(i.day, { weekday: 'short', day: 'numeric' })}</span><div><b>{dayTitle(i, d.workouts)}</b></div>{i.changed && <span className="small was">Changed</span>}<Icon name="change" size={18} /></button>)}<p className="muted small">Tap a day to change it. Nothing gets lost: the workouts you don’t do that day wait their turn.</p></section>}
       </div>
     </div>
   );
 }
 
 const WHY: [Status, string][] = [['rest', 'Rest'], ['skipped', 'Skip it'], ['injury', 'Injured'], ['sick', 'Sick'], ['away', 'Away']];
-function Day({ ctx, i, moved, workouts, now }: { ctx: Ctx; i: DayInfo; moved: Activity[]; workouts: Workout[]; now: string }) {
-  const { db, uid, saved, go } = ctx, [edit, setEdit] = useState(false), [until, setUntil] = useState(i.day), [note, setNote] = useState(i.mark?.note ?? '');
-  const put = async (day: string, p: Partial<Mark>) => { await db.save('day_marks', { id: await dayId(`${uid}:mark`, day), day, status: null, workout_id: null, note: note.trim() || null, deleted: false, ...p }); };
-  const choose = async (status: Status | null, workout_id: string | null) => {
-    await put(i.day, { status, workout_id });
-    // An injury, illness or trip can cover several days at once.
-    if (status === 'injury' || status === 'sick' || status === 'away') for (let d = addDays(i.day, 1), n = 0; d <= until && n < 120; d = addDays(d, 1), n++) await put(d, { status });
+function Day({ ctx, i, moved, workouts, now, marks }: { ctx: Ctx; i: DayInfo; moved: Activity[]; workouts: Workout[]; now: string; marks: Mark[] }) {
+  const { db, uid, saved, go } = ctx, on = (day: string) => marks.find((m) => m.day === day), status = i.mark?.status, once = useOnce(0);
+  // A trip or injury over several days is one thing: changing its end, or undoing it, covers all of it.
+  let last = i.day; if (status && status !== 'rest' && status !== 'skipped') while (on(addDays(last, 1))?.status === status) last = addDays(last, 1);
+  const [edit, setEdit] = useState(false), [until, setUntil] = useState(last);
+  useEffect(() => setUntil(last), [last]);
+  const put = async (day: string, p: Partial<Mark>) => { await db.change<Mark>('day_marks', await dayId(`${uid}:mark`, day), (m) => ({ ...(m && !m.deleted ? {} : { status: null, workout_id: null, note: null }), day, deleted: false, ...p })); };
+  const free = async (day: string) => { const m = on(day); if (m?.note) await put(day, { status: null, workout_id: null }); else if (m) await db.remove('day_marks', m.id); };
+  const choose = (to: Status | null, workout_id: string | null) => once(async () => {
+    const long = to === 'injury' || to === 'sick' || to === 'away', end = long ? until : i.day;
+    if (long) for (let d = addDays(end, 1); d <= last; d = addDays(d, 1)) await free(d); // ends earlier than before
+    await put(i.day, { status: to, workout_id });
+    for (let d = addDays(i.day, 1), n = 0; d <= end && n < 120; d = addDays(d, 1), n++) await put(d, { status: to, workout_id: null });
     saved(); setEdit(false);
-  };
-  const clear = async () => { if (note.trim()) await put(i.day, {}); else if (i.mark) await db.remove('day_marks', i.mark.id); saved(); setEdit(false); };
-  const keepNote = async () => { const n = note.trim() || null; if (n === (i.mark?.note ?? null)) return; if (!n && i.mark && !i.mark.status && !i.mark.workout_id) await db.remove('day_marks', i.mark.id); else await put(i.day, { status: i.mark?.status ?? null, workout_id: i.mark?.workout_id ?? null, note: n }); saved(); };
+  });
+  const clear = () => once(async () => { for (let d = i.day; d <= last; d = addDays(d, 1)) await free(d); saved(); setEdit(false); });
+  const keepNote = async (note: string) => { if (!note && i.mark && !i.mark.status && !i.mark.workout_id) await db.remove('day_marks', i.mark.id); else await put(i.day, { note: note || null }); saved(); };
   const was = i.label === 'skipped' || i.label === 'missed';
   return (
     <section className="card">
@@ -87,39 +95,41 @@ function Day({ ctx, i, moved, workouts, now }: { ctx: Ctx; i: DayInfo; moved: Ac
       {i.sessions.map((s) => <button className="row tap" key={s.id} onClick={() => go(s.finished_at ? { session: s.id, done: true } : { session: s.id })}><span className="badge weight"><Icon name="weight" /></span><div><b>{s.name}</b><span className="muted small">{s.finished_at ? 'See what you did' : 'Not finished yet. Tap to continue'}</span></div></button>)}
       {moved.map((a) => <ActivityRow key={a.id} a={a} open={() => go({ activity: a.id })} />)}
       {i.day <= now && <button className="second" onClick={() => go({ activity: 'new', day: i.day })}><Icon name="plus" size={18} />Add a run, walk or other activity</button>}
-      {!edit ? <button className="second" onClick={() => setEdit(true)}><Icon name="change" size={18} />Change this day</button> : <div className="edit">
+      {i.label === 'done' ? null : !edit ? <button className="second" onClick={() => setEdit(true)}><Icon name="change" size={18} />Change this day</button> : <div className="edit">
         {workouts.length > 0 && i.day >= now && <><b className="small">Do another workout</b><div className="chips blue">{workouts.map((w) => <button key={w.id} aria-pressed={i.plan === w.id} onClick={() => choose(null, w.id)}>{w.name}</button>)}</div></>}
-        <b className="small">{i.day > now ? 'Or no workout' : 'Mark the day'}</b><div className="chips">{WHY.map(([k, t]) => <button key={k} aria-pressed={i.mark?.status === k} onClick={() => choose(k, k === 'skipped' ? i.plan ?? null : null)}>{t}</button>)}</div>
-        <label>Injured, sick or away until<input type="date" value={until} min={i.day} max={addDays(i.day, 120)} onChange={(e) => setUntil(e.target.value || i.day)} /></label>
+        <b className="small">{i.day > now ? 'Or no workout' : 'Mark the day'}</b>
+        <label>Injured, sick or away until<input type="date" value={until} min={i.day} max={addDays(i.day, 120)} onChange={(e) => setUntil(e.target.value > i.day ? (e.target.value < addDays(i.day, 120) ? e.target.value : addDays(i.day, 120)) : i.day)} /></label>
+        <div className="chips">{WHY.filter(([k]) => k !== 'skipped' || i.plan).map(([k, t]) => <button key={k} aria-pressed={status === k} onClick={() => choose(k, k === 'skipped' ? i.plan ?? null : null)}>{t}</button>)}</div>
         <p className="muted small">“Skip it” drops the workout from this round. With everything else, it waits for you.</p>
-        {i.changed && <button className="quiet" onClick={clear}>Back to the plan</button>}<button className="quiet" onClick={() => setEdit(false)}>Cancel</button></div>}
-      <label>Note<input value={note} maxLength={300} placeholder="Anything worth remembering" onChange={(e) => setNote(e.target.value)} onBlur={keepNote} /></label>
+        {i.changed && <button className="quiet" onClick={clear}>{last > i.day ? `Back to the plan, up to ${say(last, { weekday: 'short', day: 'numeric', month: 'short' })}` : 'Back to the plan'}</button>}<button className="quiet" onClick={() => setEdit(false)}>Cancel</button></div>}
+      <label>Note<Field value={i.mark?.note ?? ''} maxLength={300} placeholder="Anything worth remembering" save={keepNote} /></label>
       {i.day < now && <Targets ctx={ctx} day={i.day} info={i} />}
     </section>
   );
 }
 export const ActivityRow = ({ a, open }: { a: Activity; open: () => void }) => <button className="row tap" onClick={open}><span className="badge cardio"><Icon name={sportOf(a.kind)[2]} /></span><div><b>{titleOf(a)}</b><span className="muted small">{facts(a) || a.note}</span></div></button>;
 
-export function ActivityScreen({ ctx, id, day }: { ctx: Ctx; id: string; day?: string }) {
+export function ActivityScreen({ ctx, id, day, cardio }: { ctx: Ctx; id: string; day?: string; cardio?: boolean }) {
   const all = useAll<Activity>(ctx.db, 'activities'); if (!all) return null;
-  const a = all.find((x) => x.id === id); if (id !== 'new' && !a) return <Bar title="Activity not found" onBack={() => ctx.go({})} />;
-  return <ActivityForm ctx={ctx} a={a} day={day ?? today()} last={all} />;
+  const a = all.find((x) => x.id === id); if (id !== 'new' && !a) return <Bar title="Activity not found" onBack={() => ctx.back()} />;
+  return <ActivityForm ctx={ctx} cardio={cardio} a={a} day={day ?? today()} last={all} />;
 }
-function ActivityForm({ ctx: { db, saved, back }, a, day, last }: { ctx: Ctx; a?: Activity; day: string; last: Activity[] }) {
-  const recent = [...last].sort((x, y) => y.updated_at.localeCompare(x.updated_at))[0], s = (n: number | null | undefined, by: number) => (n ? String(Math.round((n / by) * 100) / 100) : '');
+function ActivityForm({ ctx: { db, saved, back }, a, day, last, cardio }: { cardio?: boolean; ctx: Ctx; a?: Activity; day: string; last: Activity[] }) {
+  // Coming from the cardio target, don't suggest a walk: walks count as steps, not cardio.
+  const once = useOnce(), recent = [...last].filter((x) => !cardio || x.kind !== 'walk').sort((x, y) => y.updated_at.localeCompare(x.updated_at))[0], s = (n: number | null | undefined, by: number) => (n ? String(Math.round((n / by) * 1000) / 1000) : '');
   const [f, set] = useState({ kind: a?.kind ?? recent?.kind ?? 'run', name: a?.name ?? '', day: a?.day ?? day, min: s(a?.seconds, 60), km: s(a?.metres, 1000), bpm: s(a?.bpm, 1), note: a?.note ?? '' });
-  const t = num(f.min), km = num(f.km), bpm = Math.round(num(f.bpm)), bad = t > 2880 || km > 1000 ? 'That looks too long. Check the time and distance.' : bpm && (bpm < 20 || bpm > 260) ? 'Check the heart rate.' : '';
-  const save = async (e: FormEvent) => {
+  const t = minutes(f.min) || 0, km = num(f.km), bpm = Math.round(num(f.bpm)), bad = Number.isNaN(minutes(f.min) ?? 0) ? 'Type the time in minutes, like 45 or 45:30.' : odd(f.km, f.bpm) ? 'Use plain numbers, like 7.5.' : f.day && (f.day > today() || f.day < '2000') ? 'Check the day.' : t > 2880 || km > 1000 ? 'That looks too long. Check the time and distance.' : bpm && (bpm < 20 || bpm > 260) ? 'Check the heart rate.' : '';
+  const save = (e: FormEvent) => {
     e.preventDefault(); if (bad || !(t || km)) return;
-    await db.save('activities', { ...(a ? { id: a.id } : {}), kind: f.kind, name: f.name.trim() || null, day: f.day || day, seconds: Math.round(t * 60) || null, metres: Math.round(km * 1000) || null, bpm: bpm || null, note: f.note.trim() || null }); saved(); back();
+    void once(async () => { await db.save('activities', { ...(a ? { id: a.id } : {}), kind: f.kind, name: f.name.trim() || null, day: f.day || day, seconds: Math.round(t * 60) || null, metres: Math.round(km * 1000) || null, bpm: bpm || null, note: f.note.trim() || null }); saved(); back(); });
   };
-  return <><Bar title={a ? 'Edit activity' : 'Add activity'} onBack={back} /><form className="card" onSubmit={save}>
+  return <><Bar title={a ? 'Edit activity' : 'Add activity'} onBack={() => back()} /><form className="card" onSubmit={save}>
     <div className="chips teal" role="group" aria-label="Type">{SPORTS.map(([k, n, i]) => <button type="button" key={k} aria-pressed={k === f.kind} onClick={() => set({ ...f, kind: k })}><Icon name={i} size={18} />{n}</button>)}</div>
     <div className="two gap"><label>Time, min<input inputMode="decimal" value={f.min} onChange={(e) => set({ ...f, min: e.target.value })} /></label><label>Distance, km<input inputMode="decimal" value={f.km} onChange={(e) => set({ ...f, km: e.target.value })} /></label></div>
     <div className="two gap"><label>Average heart rate<input inputMode="numeric" value={f.bpm} onChange={(e) => set({ ...f, bpm: e.target.value })} /></label><label>Day<input type="date" value={f.day} max={today()} onChange={(e) => set({ ...f, day: e.target.value })} /></label></div>
     <label>Name<input maxLength={60} placeholder={sportOf(f.kind)[1]} value={f.name} onChange={(e) => set({ ...f, name: e.target.value })} /></label>
     <label>Comment<input maxLength={300} value={f.note} onChange={(e) => set({ ...f, note: e.target.value })} /></label>
-    {bad && <p className="bad small" role="alert">{bad}</p>}
+    {cardio && f.kind === 'walk' && <p className="was small">A walk counts towards your steps, not your cardio minutes.</p>}{bad && <p className="bad small" role="alert">{bad}</p>}
     <button className="primary cardio" disabled={!(t || km) || !!bad}>Save activity</button>
     {a && <button type="button" className="quiet" onClick={async () => { if (!confirm('Delete this activity?')) return; await db.remove('activities', a.id); saved(); back(); }}>Delete</button>}
   </form></>;

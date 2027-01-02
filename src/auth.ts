@@ -18,6 +18,8 @@ export const hasSession = () => localStorage.getItem(TOKEN) !== null;
 export let leaving = false;
 export async function logOut(scope: 'local' | 'global') {
   leaving = true;
+  // Offline the library would keep retrying for half a minute, so just forget the login here.
+  if (!navigator.onLine) { localStorage.removeItem(TOKEN); leaving = false; return; }
   try { await sb.auth.signOut({ scope }); } finally { localStorage.removeItem(TOKEN); leaving = false; } // without a connection the library would keep the login
 }
 

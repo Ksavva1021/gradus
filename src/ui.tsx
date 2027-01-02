@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Exercise, GradusDB, Kind, Row, TableName, Unit } from './db';
 import { Icon } from './icons';
 import { QUOTES } from './quotes';
@@ -7,16 +7,68 @@ import { withCycle } from './schedule';
 import { SET_NAME, today, type PlanSet, type Session, type Settings, type Workout } from './training';
 import hero1 from './img/hero1.jpg'; import hero2 from './img/hero2.jpg'; import hero3 from './img/hero3.jpg'; import hero4 from './img/hero4.jpg'; import hero5 from './img/hero5.jpg';
 
-export interface Ctx { db: GradusDB; uid: string; saved: () => void; go: (v: View) => void; back: () => void }
-/** What is open on top of the tabs. Kept in the browser history, so the back gesture works and a reload returns to the same set. */
-export interface View { session?: string; exercise?: string; done?: boolean; workout?: string; activity?: string; day?: string; metric?: string; food?: string; slot?: string; log?: string }
+export interface Ctx { db: GradusDB; uid: string; saved: () => void; go: (v: View, replace?: boolean) => void; back: (steps?: number) => void }
+/** The tab, and what is open on top of it. `step` is a page inside that, like the amount of a food. Kept in the browser history, so the back gesture works and a reload returns to the same set. */
+export interface View { tab?: string; step?: string; session?: string; exercise?: string; done?: boolean; workout?: string; activity?: string; day?: string; metric?: string; food?: string; slot?: string; log?: string }
 const same = (a: View, b: View) => JSON.stringify(a) === JSON.stringify(b);
 export function useView() {
-  const [view, set] = useState<View>(() => history.state?.view ?? {});
-  useEffect(() => { const f = (e: PopStateEvent) => set(e.state?.view ?? {}); addEventListener('popstate', f); return () => removeEventListener('popstate', f); }, []);
-  useEffect(() => { void scrollTo(0, 0); }, [view]);
-  const go = (v: View, replace = false) => { if (!same(v, view)) history[replace ? 'replaceState' : 'pushState']({ view: v }, ''); set(v); };
-  return [view, go] as const;
+  const [view, set] = useState<View>(() => history.state?.view ?? {}), cur = useRef(view), y = useRef(0), moving = useRef(-1e4), toTop = useRef(false);
+  cur.current = view;
+  useEffect(() => {
+    history.scrollRestoration = 'manual';
+    const pop = (e: PopStateEvent) => { moving.current = -1e4; y.current = toTop.current ? 0 : e.state?.y ?? 0; toTop.current = false; changed = performance.now(); set(e.state?.view ?? {}); };
+    addEventListener('popstate', pop); document.addEventListener('click', onlyOnce, true);
+    return () => { removeEventListener('popstate', pop); document.removeEventListener('click', onlyOnce, true); };
+  }, []);
+  // Going back returns to the same place on the page. The content may need a moment to load before the page is long enough.
+  useLayoutEffect(() => {
+    const to = y.current, end = performance.now() + 700; y.current = 0; let id = 0;
+    const put = () => { scrollTo(0, to); if (to && scrollY < to - 2 && performance.now() < end) id = requestAnimationFrame(put); };
+    put(); return () => cancelAnimationFrame(id);
+  }, [view]);
+  /** Opens something on the current tab. go({}) closes whatever is open. */
+  const go = (v: View, replace = false) => {
+    const next = { ...v, tab: v.tab ?? cur.current.tab }; changed = performance.now();
+    if (same(next, cur.current)) return void scrollTo(0, 0);
+    if (!replace) history.replaceState({ ...history.state, view: cur.current, y: scrollY }, '');
+    const home = replace ? history.state?.home : !isOpen(cur.current) && !isOpen(next) && (cur.current.tab ?? 'Today') === 'Today';
+    history[replace ? 'replaceState' : 'pushState']({ view: next, home }, ''); cur.current = next; set(next);
+  };
+  const back = (steps = 1) => {
+    if (performance.now() - moving.current < 1000) return; // a second tap would leave the app
+    if (!history.state?.view) return go({});
+    moving.current = performance.now(); changed = performance.now(); history.go(-steps);
+  };
+  /** Back on the phone goes from any tab to Today, and only then out of the app. */
+  const show = (tab: string) => {
+    const now = cur.current.tab ?? 'Today'; if (tab === now) return void scrollTo(0, 0);
+    if (tab === 'Today' && history.state?.home) { toTop.current = true; history.back(); } else go({ tab }, now !== 'Today');
+  };
+  return { view, go, back, show };
+}
+/** Is anything open on top of the tabs? */
+export const isOpen = ({ tab: _, ...v }: View) => Object.values(v).some((x) => x !== undefined);
+let changed = -1e4, tap = { at: -1e4, x: 0, y: 0 };
+/** The second half of a double tap shouldn't press whatever the next screen has in the same spot. */
+function onlyOnce(e: MouseEvent) {
+  if (!e.isTrusted || !e.detail) return; // keyboards and scripts
+  const at = performance.now(), again = at - tap.at < 300 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 30 && changed >= tap.at;
+  if (again) { e.preventDefault(); e.stopImmediatePropagation(); } else tap = { at, x: e.clientX, y: e.clientY };
+}
+/** Runs one save at a time. A double tap, or a tap while the first is still saving, counts once. */
+export function useOnce(rest = 500) {
+  const busy = useRef(false);
+  return async (f: () => unknown) => { if (busy.current) return; busy.current = true; try { await f(); } finally { if (rest) setTimeout(() => { busy.current = false; }, rest); else busy.current = false; } };
+}
+/** A text box that saves by itself: when you leave it, press Enter, or close the screen. */
+export function Field({ value, save, lines, need, ...rest }: { value: string; save: (v: string) => unknown; lines?: number; need?: boolean; maxLength: number; placeholder?: string; 'aria-label'?: string }) {
+  const [v, set] = useState(value), now = useRef(v), kept = useRef(value), box = useRef<HTMLInputElement & HTMLTextAreaElement>(null), put = useRef(save);
+  now.current = v; put.current = save;
+  const keep = () => { const n = now.current.trim(); if (n === kept.current.trim()) return; if (!n && need) return set(kept.current); kept.current = n; void put.current(n); };
+  useEffect(() => { if (value !== kept.current && document.activeElement !== box.current) { kept.current = value; set(value); } }, [value]);
+  useEffect(() => { const f = () => keep(); addEventListener('pagehide', f); return () => { removeEventListener('pagehide', f); f(); }; }, []);
+  const p = { ...rest, ref: box, value: v, onBlur: keep, onChange: (e: { target: { value: string } }) => set(e.target.value) };
+  return lines ? <textarea {...p} rows={lines} /> : <input {...p} enterKeyHint="done" onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } }} />;
 }
 
 export const KINDS: [Kind, string, string][] = [
@@ -38,7 +90,11 @@ export function useSettings({ db, uid, saved }: Pick<Ctx, 'db' | 'uid' | 'saved'
   // One settings row per person, with the person's own id, so two devices can't create two of them.
   const s = useLiveQuery(async () => (await db.rows<Settings>('settings').get(uid)) ?? null, [db, uid]);
   return { ready: s !== undefined, unit: (s?.unit ?? 'kg') as Unit, cycle: s?.cycle ?? [], cycles: s?.cycles?.length ? s.cycles : [{ from: '', cycle: s?.cycle ?? [] }], targets: s?.targets ?? {}, nutrition: s?.nutrition ?? {}, slots: s?.slots ?? [], height: s?.height_cm != null ? Number(s.height_cm) : null,
-    set: async (p: Partial<Settings>) => { await db.save('settings', { unit: 'kg', cycle: [], ...s, ...p, ...(p.cycle ? { cycles: withCycle(s?.cycles, s?.cycle ?? [], p.cycle, today()) } : {}), id: uid }); saved(); } };
+    /** Only what changed is saved. Pass a function to build on what is stored at that moment. */
+    set: async (p: Partial<Settings> | ((now: Partial<Settings>) => Partial<Settings>)) => {
+      await db.change<Settings>('settings', uid, (now) => { const x = typeof p === 'function' ? p(now ?? {}) : p; return { ...x, ...(x.cycle ? { cycles: withCycle(now?.cycles, now?.cycle ?? [], x.cycle, today()) } : {}) }; });
+      saved();
+    } };
 }
 
 /** "1 top set 6–10, 1 back-off 12–15" */

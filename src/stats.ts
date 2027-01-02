@@ -39,7 +39,8 @@ export function metrics(kind: Kind, u: Unit): Metric[] {
   return [{ key: 'km', name: 'Distance', bars: true, unit: 'km', of: (s) => Math.round(km(s) * 100) / 100 }, { key: 'min', name: 'Time', bars: true, unit: 'min', of: (s) => Math.round(min(s)) },
     { key: 'speed', name: 'Speed', bars: false, unit: 'km/h', of: (s) => { const t = s.filter((x) => x.metres && x.seconds); return t.length ? Math.round((km(t) / (min(t) / 60)) * 10) / 10 : null; } }];
 }
-export interface Point { label: string; long: string; value: number | null }
+/** at: a day number, when points should sit as far apart as they really are. */
+export interface Point { label: string; long: string; value: number | null; at?: number }
 /** One point per calendar week. Log book results have no real date, so they get their own point in front. */
 export function weekly(sets: SetRow[], sessions: Map<string, Session>, m: Metric): Point[] {
   const by = new Map<string, SetRow[]>();

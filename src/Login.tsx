@@ -12,9 +12,13 @@ const friendly = (m: string) =>
   : /expired|invalid/i.test(m) ? 'That code is wrong or too old. Check it, or ask for a new one.'
   : m;
 
+// Reading the email can make the phone close this app, so remember that a code was asked for.
+const ASKED = 'gradus-asked', waitingFor = () => { try { const x = JSON.parse(localStorage.getItem(ASKED) ?? 'null'); return x && Date.now() - x.at < 36e5 ? String(x.email) : ''; } catch { return ''; } }; // codes work for an hour
+
 export function Login({ setPassword, ended, email: known, onDone, onSaved }: { setPassword: boolean; ended: string; email?: string; onDone: () => void; onSaved: () => void }) {
-  const [email, setEmail] = useState(''), [pw, setPw] = useState(''), [busy, setBusy] = useState(false), [asked, setAsked] = useState(false), [code, setCode] = useState(''), [wait, setWait] = useState(false);
+  const [email, setEmail] = useState(waitingFor), [pw, setPw] = useState(''), [busy, setBusy] = useState(false), [asked, ask] = useState(!!waitingFor()), [code, setCode] = useState(''), [wait, setWait] = useState(false);
   const [msg, setMsg] = useState<{ bad: boolean; text: string } | null>(linkError ? { bad: true, text: 'That link has expired or was already used. Ask for a new one.' } : null);
+  const setAsked = (on: boolean) => { ask(on); try { if (on) localStorage.setItem(ASKED, JSON.stringify({ email: email.trim(), at: Date.now() })); else localStorage.removeItem(ASKED); } catch { /* only matters when reopening */ } };
   const go = async (e: FormEvent) => {
     e.preventDefault(); setBusy(true); setMsg(null);
     if (!setPassword) {
@@ -26,17 +30,17 @@ export function Login({ setPassword, ended, email: known, onDone, onSaved }: { s
     await logOut('global'); // ends every login, including any an attacker may hold
     setBusy(false); setEmail(known ?? ''); setPw(''); setCode(''); setAsked(false); setMsg({ bad: false, text: 'Password saved. Log in with it. Your other devices will ask for it too.' }); onSaved();
   };
-  useEffect(() => { if (ended) { setEmail(ended); setMsg({ bad: false, text: 'This device was logged out. Log in again. Everything saved on it is still here.' }); } }, [ended]);
+  useEffect(() => { if (ended) { setEmail(ended); setMsg({ bad: false, text: 'This device was logged out. Log in again to carry on.' }); } }, [ended]);
   useEffect(() => { if (!wait) return; const t = setTimeout(() => setWait(false), 60_000); return () => clearTimeout(t); }, [wait]);
   const forgot = async () => {
     if (!email.trim()) return setMsg({ bad: true, text: 'Type your email first, then tap this again.' });
-    const { error } = await sb.auth.resetPasswordForEmail(email.trim(), { redirectTo: location.origin + import.meta.env.BASE_URL });
+    if (busy) return; setBusy(true); const { error } = await sb.auth.resetPasswordForEmail(email.trim(), { redirectTo: location.origin + import.meta.env.BASE_URL }); setBusy(false);
     if (error && /fetch|network|load failed/i.test(error.message)) return setMsg({ bad: true, text: 'You need a connection to reset your password.' });
     // Any other problem gets the same answer, so nobody can find out who has an account.
     setAsked(true); setWait(true); setMsg({ bad: false, text: 'If that email has an account, a code is on its way. Nothing after a few minutes? Check your spam folder, or ask the person who invited you.' });
   };
   // Typing a code keeps people inside the installed app. A link would open in the browser instead.
-  const check = async (e: FormEvent) => { e.preventDefault(); setBusy(true); setMsg(null); const { error } = await sb.auth.verifyOtp({ email: email.trim(), token: code.replace(/\s/g, ''), type: 'recovery' }); setBusy(false); if (error) setMsg({ bad: true, text: friendly(error.message) }); };
+  const check = async (e: FormEvent) => { e.preventDefault(); setBusy(true); setMsg(null); const { error } = await sb.auth.verifyOtp({ email: email.trim(), token: code.replace(/\s/g, ''), type: 'recovery' }); setBusy(false); if (error) setMsg({ bad: true, text: friendly(error.message) }); else setAsked(false); };
   if (asked && !setPassword) return <div className="login" style={{ backgroundImage: `url(${bg})` }}><form onSubmit={check}><img className="mark" src={mark} alt="" /><h1>Check your email</h1>{msg && <p role="alert" className={msg.bad ? 'bad' : 'muted'}>{msg.text}</p>}
     <label>Code from the email<input inputMode="numeric" autoComplete="one-time-code" maxLength={12} required value={code} onChange={(e) => setCode(e.target.value)} /></label><button className="primary" disabled={busy || code.trim().length < 6}>{busy ? 'One moment' : 'Continue'}</button><button type="button" className="quiet" disabled={wait} onClick={forgot}>{wait ? 'You can ask again in a minute' : 'Send it again'}</button><button type="button" className="quiet" onClick={() => { setAsked(false); setMsg(null); }}>Back to log in</button></form></div>;
   return (
@@ -49,7 +53,7 @@ export function Login({ setPassword, ended, email: known, onDone, onSaved }: { s
         {setPassword ? <NewPassword value={pw} set={setPw} /> : <label>Password<input type="password" autoComplete="current-password" required value={pw} onChange={(e) => setPw(e.target.value)} /></label>}
         {msg && <p role="alert" className={msg.bad ? 'bad' : 'muted'}>{msg.text}</p>}
         <button className="primary" disabled={busy}>{busy ? 'One moment' : setPassword ? 'Save password' : 'Log in'}</button>
-        {!setPassword && <button type="button" className="quiet" onClick={forgot}>Forgot password</button>}
+        {!setPassword && <button type="button" className="quiet" disabled={busy} onClick={forgot}>Forgot password</button>}
       </form>
     </div>
   );

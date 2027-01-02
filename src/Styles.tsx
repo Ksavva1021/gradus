@@ -10,7 +10,7 @@ const Link = ({ to }: { to: [string, string] }) => <a className="small" href={to
 /** What each way of eating tries to do, what research found, and who should be careful. */
 export function StyleGuide({ now, pick, back }: { now?: string; pick: (key: string) => void; back: () => void }) {
   const [open, setOpen] = useState<string | null>(null);
-  return <><Bar title="Eating styles" onBack={back} />
+  return <><Bar title="Eating styles" onBack={() => back()} />
     <section className="card big"><h2>What matters most</h2><ol className="how">{BIG_PICTURE.map((b) => <li key={b.text}>{b.text} {b.source && <Link to={b.source} />}</li>)}</ol></section>
     {STYLES.map((s) => <One key={s.key} s={s} on={s.key === (now ?? 'fit')} open={open === s.key} flip={() => setOpen(open === s.key ? null : s.key)} pick={() => pick(s.key)} />)}
     <p className="muted small">Written for healthy adults, from the studies linked here. It isn’t medical advice. If you’re pregnant, have a health condition, or have had an eating disorder, choose together with a doctor or dietitian.</p></>;
@@ -23,7 +23,7 @@ function One({ s, on, open, flip, pick }: { s: Style; on: boolean; open: boolean
 /** Opened from the Food page: choosing one goes on to the target, where it can be checked before saving. */
 export function StylesScreen({ ctx }: { ctx: Ctx }) {
   const s = useSettings(ctx); if (!s.ready) return null;
-  return <StyleGuide now={s.nutrition.mode === 'auto' ? s.nutrition.style ?? 'fit' : '-'} back={ctx.back} pick={(style) => ctx.go({ food: 'targets', slot: style })} />;
+  return <StyleGuide now={s.nutrition.mode === 'auto' ? s.nutrition.style ?? 'fit' : '-'} back={ctx.back} pick={(style) => ctx.go({ food: 'targets', slot: style }, true)} />;
 }
 const FIT = [5, 80] as const;
 /** Three sliders that always add up to 100. Moving one takes from the other two in proportion. */

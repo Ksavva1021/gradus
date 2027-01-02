@@ -15,7 +15,8 @@ import { StylesScreen } from './Styles';
 import { startSync, supabaseRemote, type SyncState } from './sync';
 import { DoneScreen, ExerciseScreen, SessionScreen, Today } from './Train';
 import type { Settings as TrainSettings } from './training';
-import { useView, type Ctx } from './ui';
+import { isOpen, useView, type Ctx } from './ui';
+import { forgetBackup } from './backup';
 
 export function App() {
   const [user, setUser] = useState<User | null>(lastUser);
@@ -38,10 +39,12 @@ const TABS: [string, IconName][] = [['Today', 'home'], ['Training', 'weight'], [
 
 function Home({ user, onOut }: { user: User; onOut: () => void }) {
   const db = useMemo(() => new GradusDB(`gradus-${user.id}`), [user.id]);
-  const [state, setState] = useState<SyncState>('syncing'), [tab, setTab] = useState('Today'), [view, go] = useView(), [day, setDay] = useState<string>(), [part, setPart] = useState<'Calendar' | 'Workouts'>('Calendar');
+  const [state, setState] = useState<SyncState>('syncing'), { view, go, back, show } = useView(), tab = view.tab ?? 'Today', [day, setDay] = useState<string>(), [part, setPart] = useState<'Calendar' | 'Workouts'>('Calendar');
   // Someone brand new: nothing planned, nothing logged, no target and not skipped. Only asked once the first sync shows the account really is empty.
   const fresh = useLiveQuery(async () => { const n = (await db.rows<TrainSettings>('settings').get(user.id))?.nutrition; return !n?.mode && !n?.skipped && !(await db.rows('workouts').count()) && !(await db.rows('sessions').count()) && !(await db.rows('meals').count()); }, [db, user.id]), [checked, setChecked] = useState(false);
   useEffect(() => { if (state === 'synced') setChecked(true); }, [state]);
+  // Nothing can be changed before this device has received what's already in the account. Otherwise an empty phone could overwrite it.
+  const ready = useLiveQuery(async () => !!(await db.meta.get('first')) || !!(await db.meta.get('pulled:shared_foods')), [db]);
   const sync = useRef<ReturnType<typeof startSync>>(null);
   const waiting = useLiveQuery(() => db.pending(), [db]) ?? 0;
   useEffect(() => {
@@ -52,23 +55,29 @@ function Home({ user, onOut }: { user: User; onOut: () => void }) {
   const label = state === 'offline' ? (waiting ? `Offline, ${waiting} saved here` : 'Offline') : state === 'error' ? 'Couldn’t sync, will retry' : waiting || state === 'syncing' ? 'Syncing' : 'Synced';
   const out = async () => {
     if (waiting && !confirm(`${waiting} change${waiting > 1 ? 's haven’t' : ' hasn’t'} reached the cloud yet and will be lost. Log out anyway?`)) return;
-    sync.current?.stop(); await logOut('local'); await db.delete(); onOut();
+    sync.current?.stop(); await logOut('local'); await db.delete(); forgetBackup(); history.replaceState(null, ''); onOut();
   };
-  const ctx: Ctx = { db, uid: user.id, saved: () => sync.current?.soon(), go, back: () => (history.state?.view ? history.back() : go({})) };
-  const food = { targets: <Setup key={view.slot} ctx={ctx} style={view.slot} />, styles: <StylesScreen ctx={ctx} />, slots: <SlotsScreen ctx={ctx} />, plan: <MealPlan ctx={ctx} />, mine: <MyFoods ctx={ctx} />, review: <Review ctx={ctx} />, add: <AddFood key={`${view.slot}${view.log}`} ctx={ctx} slot={view.slot ?? ''} day={view.day ?? ''} log={view.log} /> } as Record<string, React.ReactNode>;
-  const open = fresh && checked && !Object.keys(view).length ? <Setup ctx={ctx} welcome /> : view.food ? food[view.food] : view.activity ? <ActivityScreen key={view.activity} ctx={ctx} id={view.activity} day={view.day} /> : view.metric ? (view.metric === 'body' ? <BodyScreen ctx={ctx} /> : <MetricScreen key={view.metric} ctx={ctx} k={view.metric} />)
+  const ctx: Ctx = { db, uid: user.id, saved: () => sync.current?.soon(), go, back };
+  const food = { targets: <Setup key={view.slot} ctx={ctx} style={view.slot} guide={view.step === 'guide'} />, styles: <StylesScreen ctx={ctx} />, slots: <SlotsScreen ctx={ctx} />, plan: <MealPlan ctx={ctx} />, mine: <MyFoods ctx={ctx} open={view.step} />, review: <Review ctx={ctx} />, add: <AddFood key={`${view.slot}${view.log}`} ctx={ctx} slot={view.slot ?? ''} day={view.day ?? ''} log={view.log} step={view.step} /> } as Record<string, React.ReactNode>;
+  const open = fresh && checked && (!isOpen(view) || view.step === 'guide') ? <Setup ctx={ctx} welcome guide={view.step === 'guide'} /> : view.food ? food[view.food] : view.activity ? <ActivityScreen key={view.activity} ctx={ctx} id={view.activity} day={view.day} cardio={view.slot === 'cardio'} /> : view.metric ? (view.metric === 'body' ? <BodyScreen ctx={ctx} /> : <MetricScreen key={view.metric} ctx={ctx} k={view.metric} />)
     : view.workout ? <WorkoutEditor key={view.workout} ctx={ctx} id={view.workout} />
-    : view.session ? (view.done ? <DoneScreen ctx={ctx} id={view.session} /> : view.exercise ? <ExerciseScreen ctx={ctx} id={view.session} exerciseId={view.exercise} sync={label} replace={(v) => go(v, true)} /> : <SessionScreen ctx={ctx} id={view.session} sync={label} />) : null;
-  if (open) return <main className="app deep">{open}</main>;
+    : view.session ? (view.done ? <DoneScreen ctx={ctx} id={view.session} /> : view.exercise ? <ExerciseScreen ctx={ctx} id={view.session} exerciseId={view.exercise} sync={label} replace={(v) => go(v, true)} /> : <SessionScreen ctx={ctx} id={view.session} sync={label} change={view.step === 'change'} />) : null;
+  const asking = !!fresh && checked; useEffect(() => { if (!asking) scrollTo(0, 0); }, [asking]);
+  if (ready === undefined) return null;
+  if (!ready) return <main className="app deep"><h1>Getting your data</h1><p className="muted" role="status">{state === 'offline' ? 'You’re offline. It starts by itself once there’s a connection.' : state === 'error' ? 'The cloud isn’t answering. Gradus keeps trying by itself.' : 'The first time on a device takes a moment.'}</p>{(state === 'offline' || state === 'error') && <button className="second" onClick={() => sync.current?.soon(0)}>Try now</button>}<button className="quiet" onClick={out}>Log out</button></main>;
+  // The tab stays alive underneath, so closing something returns to the same day, chart and place on the page.
   return (
     <>
+      {open && <main className="app deep">{open}</main>}
+      <div hidden={!!open}>
       <main className={`app${(tab !== 'Training' || part === 'Calendar') && tab !== 'Profile' ? ' roomy' : ''}`}>
         <header className="top"><div>{tab === 'Today' && <span className="muted small">{new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</span>}<h1>{tab}</h1></div><span className="pill" role="status"><span style={{ color: state === 'error' ? 'var(--bad)' : state === 'offline' ? '#FFC44A' : 'var(--ok)', display: 'flex' }}><Icon name="cloud" size={16} /></span>{label}</span></header>
-        {tab === 'Today' ? <><BackupReminder ctx={ctx} /><Today ctx={ctx} toPlan={() => { setPart('Workouts'); setTab('Training'); }} toFood={() => setTab('Food')} openDay={(x) => { setDay(x); setPart('Calendar'); setTab('Training'); }} /></> : tab === 'Training' ? <><div className="seg big" role="group" aria-label="Training">{(['Calendar', 'Workouts'] as const).map((x) => <button key={x} aria-pressed={x === part} onClick={() => setPart(x)}>{x}</button>)}</div>{part === 'Calendar' ? <Calendar ctx={ctx} start={day} /> : <Plan ctx={ctx} />}</>
+        {tab === 'Today' ? <><BackupReminder ctx={ctx} /><Today ctx={ctx} toPlan={() => { setPart('Workouts'); show('Training'); }} toFood={() => show('Food')} openDay={(x) => { setDay(x); setPart('Calendar'); show('Training'); }} /></> : tab === 'Training' ? <><div className="seg big" role="group" aria-label="Training">{(['Calendar', 'Workouts'] as const).map((x) => <button key={x} aria-pressed={x === part} onClick={() => setPart(x)}>{x}</button>)}</div>{part === 'Calendar' ? <Calendar ctx={ctx} start={day} /> : <Plan ctx={ctx} />}</>
           : tab === 'Food' ? <FoodPage ctx={ctx} /> : tab === 'Profile' ? <><Profile ctx={ctx} /><h2 className="sep">Settings</h2><Settings ctx={ctx} email={user.email} out={out} /></>
           : <Progress ctx={ctx} />}
       </main>
-      <nav aria-label="Main">{TABS.map(([t, i]) => <button key={t} aria-current={t === tab ? 'page' : undefined} onClick={() => { setDay(undefined); setTab(t); scrollTo(0, 0); }}><Icon name={i} size={23} />{t}</button>)}</nav>
+      <nav aria-label="Main">{TABS.map(([t, i]) => <button key={t} aria-current={t === tab ? 'page' : undefined} onClick={() => { setDay(undefined); show(t); }}><Icon name={i} size={23} />{t}</button>)}</nav>
+      </div>
     </>
   );
 }

@@ -11,6 +11,14 @@ export interface DayInfo { day: string; label: Label; plan: string | null | unde
 export const addDays = (day: string, by: number) => { const [y, m, d] = day.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + by)).toISOString().slice(0, 10); };
 const group = <T extends { day: string }>(l: T[]) => { const m = new Map<string, T[]>(); for (const x of l) m.set(x.day, [...(m.get(x.day) ?? []), x]); return m; };
 
+/** Where to go on in a changed cycle: the spot that best matches what was coming up, or else after the last workout done. */
+function place(coming: (string | null)[], cycle: (string | null)[], last: string | null) {
+  for (let k = 0; k < coming.length; k++) {
+    const run = cycle.map((_, i) => { let n = 0; while (n < cycle.length && k + n < coming.length && cycle[(i + n) % cycle.length] === coming[k + n]) n++; return n; }), best = Math.max(0, ...run);
+    if (best) return run.indexOf(best);
+  }
+  return last ? cycle.indexOf(last) + 1 : 0;
+}
 /**
  * Replays the cycle day by day. Workouts wait in a queue until they are done or skipped:
  * a missed or injured day moves everything back, and doing a later workout early leaves the earlier one waiting.
@@ -28,7 +36,7 @@ export function schedule(cycles: CycleFrom[], sessions: Session[], marks: Mark[]
     const mine = byDay.get(d) ?? [], mark = markOn.get(d), done = mine.filter((s) => s.finished_at), status = mark?.status ?? null;
     if (d >= start) {
       const s = cycles.filter((c) => c.from <= d).pop();
-      if (s !== seg) { seg = s; q = []; at = last && s ? s.cycle.indexOf(last) + 1 : 0; }
+      if (s !== seg) { const was = q; seg = s; q = []; at = s ? place(was, s.cycle, last) : 0; }
       fill();
     }
     const planned = d < start ? undefined : q[0], plan = mark?.workout_id ?? (status && status !== 'skipped' ? null : planned);
@@ -50,5 +58,6 @@ export function withCycle(cycles: CycleFrom[] | undefined, old: (string | null)[
   const l = cycles?.length ? [...cycles] : old.some(Boolean) ? [{ from: '', cycle: old }] : [];
   if (!l.length) return [{ from: '', cycle }];
   if (l[l.length - 1].from === now) l.pop();
+  if (l.length && JSON.stringify(l[l.length - 1].cycle) === JSON.stringify(cycle)) return l; // put back the way it was
   return [...l, { from: now, cycle }];
 }

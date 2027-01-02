@@ -53,6 +53,7 @@ export function advise(a: { goal: Goal; pace: number; sex: Sex; age: number; cm:
     kcal = burn - cut;
     lines.push({ title: 'To lose fat', sum: cut < want ? `${n0(burn)} − 25%` : `${n0(burn)} − (${week.toFixed(2)} kg × 7,700 ÷ 7 days)`, result: `${n0(kcal)} kcal`, why: cut < want ? 'Never more than a quarter less than you burn.' : 'A kilo of body weight holds about 7,700 kcal. Slower loss keeps more muscle; up to 1% a week is the usual limit for lifters.', source: 'lose' });
     const floor = Math.max(a.sex === 'female' ? LOWEST : 1500, 0);
+    if (floor >= burn) return { lines, stop: `You burn about ${n0(burn)} kcal a day, and Gradus doesn’t suggest eating less than ${n0(floor)}. So there’s no safe room to cut. Choose Maintain, or ask a doctor or dietitian.` };
     if (kcal < floor) { kcal = floor; lines.push({ title: 'Lower limit', sum: `Not below ${n0(floor)} kcal`, result: `${n0(floor)} kcal`, why: 'Going lower is for medical care only.', source: 'floor' }); }
   } else if (goal === 'gain') {
     kcal = burn + a.pace;

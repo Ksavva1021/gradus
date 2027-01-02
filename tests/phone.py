@@ -20,7 +20,7 @@ def server(route):
         if r.method == 'POST':
             for x in json.loads(r.post_data):
                 clock[0] += 1
-                if x['id'] not in t or x['updated_at'] >= t[x['id']]['updated_at']: t[x['id']] = {**x, 'synced_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+                if x['id'] not in t or x['updated_at'] >= t[x['id']]['updated_at']: t[x['id']] = {**t.get(x['id'], {}), **x, 'synced_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
             return route.fulfill(status=201, headers=H)
         return route.fulfill(headers=H, json=list(t.values()))
     return route.fulfill(headers=H, json={})
@@ -32,7 +32,7 @@ def plan(p): goto(p, 'Training'); p.get_by_role('button', name='Workouts', exact
 def add(p, n, kind):
     p.get_by_label('Name').fill(n); p.get_by_role('button', name=kind, exact=True).click(); p.get_by_role('button', name='Add exercise').click(); p.get_by_text(n, exact=True).wait_for()
 with sync_playwright() as pw:
-    b = pw.chromium.launch(executable_path='/opt/pw-browsers/chromium')
+    b = pw.chromium.launch(slow_mo=330, executable_path='/opt/pw-browsers/chromium', args=['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost'])
     def dev(w, h): c = b.new_context(viewport=dict(width=w, height=h), device_scale_factor=2); c.route('**/*.supabase.co/**', server); return c
     phone = dev(390, 844); p = phone.new_page(); errs = []; p.on('pageerror', lambda e: errs.append(str(e)))
     p.goto(URL); p.get_by_role('heading', name='Gradus').wait_for(); p.wait_for_timeout(500); p.screenshot(path='/tmp/s1.png')
@@ -48,11 +48,12 @@ with sync_playwright() as pw:
     pc = dev(1280, 800); q = pc.new_page(); q.goto(URL); q.wait_for_timeout(500); q.screenshot(path='/tmp/s3.png'); login(q); plan(q); q.get_by_text('Rowing', exact=True).wait_for(); q.wait_for_timeout(300); q.screenshot(path='/tmp/s4.png'); print('ok shows up on the PC')
     # Build a workout from nothing and log bodyweight and cardio in it
     p.on('dialog', lambda d: d.accept()); plan(p); p.get_by_role('button', name='New workout').click()
-    p.get_by_text('Edit workout').wait_for(); p.get_by_label('Name', exact=True).fill('Conditioning'); p.get_by_label('Name', exact=True).blur()
-    for n in ('Dips', 'Rowing'): p.get_by_role('button', name='Add exercise').click(); p.get_by_role('button', name=n, exact=True).click(); p.get_by_role('button', name='Remove from this workout').wait_for()
-    p.get_by_label('Set 2 minutes to').wait_for(); p.get_by_role('button', name='Remove set 2').click(); p.get_by_role('button', name='Back').click()
+    p.get_by_text('Edit workout').wait_for(); p.get_by_role('textbox', name='Name').fill('Conditioning')
+    for n in ('Dips', 'Rowing'): p.get_by_role('button', name='Add exercise').click(); p.get_by_role('button', name=n, exact=True).click(); p.get_by_role('button', name='Remove from this workout').wait_for(); p.wait_for_timeout(600)
+    p.get_by_label('Set 1 minutes to').wait_for(); p.get_by_role('button', name='Back').click()
     p.get_by_role('button', name='Today', exact=True).click(); p.get_by_role('heading', name='Conditioning').wait_for(); p.get_by_role('button', name='Start workout').click()
-    p.get_by_role('button', name='Dips').click(); p.get_by_role('button', name='Log set 1').click(); p.get_by_role('button', name='Log set 2').click(); p.get_by_role('button', name='Next: Rowing').click()
+    p.get_by_role('button', name='Dips').click(); p.get_by_role('button', name='Log set 1').dblclick(); p.wait_for_timeout(600); p.get_by_role('button', name='Log set 2').click()  # a double tap is one set
+    p.wait_for_timeout(600); p.get_by_role('button', name='Next: Rowing').click()
     p.locator('.box input').nth(0).fill('10'); p.locator('.box input').nth(1).fill('2,3'); p.get_by_role('button', name='Log set 1').click(); p.get_by_text('10 min, 2.3 km').wait_for()
     p.get_by_role('button', name='Back to workout').click(); p.get_by_role('button', name='Finish workout').click(); p.get_by_role('heading', name='Workout done').wait_for(); p.wait_for_timeout(300); p.screenshot(path='/tmp/s5.png', full_page=True)
     p.get_by_role('button', name='Done', exact=True).click(); p.get_by_text('Synced', exact=True).wait_for(); rows = list(store['sets'].values())
