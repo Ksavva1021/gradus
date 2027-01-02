@@ -1,5 +1,6 @@
 import type { Exercise, Kind, Row, Unit } from './db';
-import { fromKg, today, upNext, type Session, type SetRow, type Workout } from './training';
+import { addDays, isTraining, type DayInfo } from './schedule';
+import { fromKg, type Session, type SetRow, type Workout } from './training';
 
 export type Days = 'all' | 'train' | 'rest';
 export interface Meal extends Row { name: string; detail: string | null; days: Days; kcal: number | null; protein: number | null; position: number }
@@ -7,7 +8,7 @@ export interface MealLog extends Row { day: string; meal_id: string | null; name
 export interface Habit extends Row { name: string; detail: string | null; days: Days; except_workout: string | null; position: number }
 export interface HabitLog extends Row { day: string; habit_id: string }
 
-export const shift = (day: string, by: number) => { const [y, m, d] = day.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + by)).toISOString().slice(0, 10); };
+export const shift = addDays;
 export const weekOf = (day: string) => shift(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7));
 export const short = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
@@ -18,13 +19,7 @@ export async function dayId(id: string, day: string) {
 }
 
 /** Was (or is) this a training day, and for which workout? */
-export function dayPlan(day: string, cycle: (string | null)[], sessions: Session[], now = today()): { train: boolean; workoutId: string | null } {
-  const done = sessions.filter((s) => !s.deleted && !s.imported && s.day === day).sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
-  if (done) return { train: true, workoutId: done.workout_id };
-  if (day < now) return { train: false, workoutId: null };
-  const n = upNext(cycle, sessions, day);
-  return n.rest || !n.workoutId ? { train: false, workoutId: null } : { train: true, workoutId: n.workoutId };
-}
+export const dayPlan = (i?: DayInfo): { train: boolean; workoutId: string | null } => (isTraining(i) ? { train: true, workoutId: i!.sessions.at(-1)?.workout_id ?? i!.plan ?? null } : { train: false, workoutId: null });
 export const applies = (x: { days: Days; except_workout?: string | null }, p: { train: boolean; workoutId: string | null }) =>
   (x.days === 'all' || x.days === (p.train ? 'train' : 'rest')) && !(x.except_workout && x.except_workout === p.workoutId);
 

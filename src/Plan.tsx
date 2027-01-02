@@ -24,7 +24,7 @@ export function Plan({ ctx }: { ctx: Ctx }) {
       {!workouts.length && <section className="card"><p className="muted">None yet. Make one for each training day.</p></section>}
       <div className="grid">{workouts.map((w) => <button key={w.id} className="pic" style={{ backgroundImage: `linear-gradient(180deg,#0E101322 20%,#0E1013e6 90%),url(${heroFor(w)})` }} onClick={() => go({ workout: w.id })}><span className="d">{w.name}</span><span className="small">{w.items.length} exercise{w.items.length === 1 ? '' : 's'}</span></button>)}</div>
       {workouts.length > 0 && <section className="card"><div className="head"><h2>Your cycle</h2><button className="quiet" onClick={() => setEditing(!editing)}>{editing ? 'Done' : 'Edit'}</button></div>
-        <p className="muted small">Repeats in this order. If you miss a day, the next workout waits for you.</p>
+        <p className="muted small">Repeats in this order. If you miss a day, the next workout waits for you. To change a single day, use the calendar.</p>
         {cycle.map((id, i) => { const name = workouts.find((w) => w.id === id)?.name ?? 'Rest'; return <div className="row slim" key={i}><span className={`n${id ? ' ok' : ''}`}>{i + 1}</span><div><b>{name}</b></div>{editing && <><Move name={name} i={i} n={cycle.length} on={(by) => set(swap(cycle, i, by))} /><button className="quiet small" aria-label={`Remove ${name}, day ${i + 1}`} onClick={() => set(cycle.filter((_, j) => j !== i))}>Remove</button></>}</div>; })}
         {editing && <div className="chips"><button onClick={() => set([...cycle, null])}>Add rest</button>{workouts.map((w) => <button key={w.id} onClick={() => set([...cycle, w.id])}>Add {w.name}</button>)}</div>}
       </section>}

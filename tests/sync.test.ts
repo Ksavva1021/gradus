@@ -99,18 +99,35 @@ test('more than one page of history syncs', async () => {
   expect(await pc.rows('exercises').count()).toBe(620);
 }, 30_000);
 
-test('the cycle moves on by workouts, with rest days in between', async () => {
-  const { upNext } = await import('../src/training');
-  const cycle = ['a', 'b', 'c', null, 'd', 'e', null];
-  const s = (workout_id: string, day: string, extra = {}) => ({ id: day, updated_at: '', deleted: false, workout_id, name: '', day, started_at: `${day}T10:00:00Z`, finished_at: `${day}T11:00:00Z`, ...extra });
-  const at = (l: any[], d: string) => upNext(cycle, l, d);
-  expect(at([], '2027-01-01')).toEqual({ workoutId: 'a', rest: false, doneToday: false });
-  expect(at([s('c', '2026-12-31', { imported: true })], '2027-01-01').workoutId).toBe('a');
-  expect(at([s('a', '2027-01-01')], '2027-01-01')).toEqual({ workoutId: 'b', rest: false, doneToday: true });
-  expect(at([s('a', '2027-01-01')], '2027-01-09')).toEqual({ workoutId: 'b', rest: false, doneToday: false });
-  expect(at([s('c', '2027-01-01')], '2027-01-02')).toEqual({ workoutId: 'd', rest: true, doneToday: false });
-  expect(at([s('c', '2027-01-01')], '2027-01-03')).toEqual({ workoutId: 'd', rest: false, doneToday: false });
-  expect(at([s('e', '2027-01-01')], '2027-01-03').workoutId).toBe('a');
+test('the schedule: missed days wait, swaps keep the other workout, skips drop it', async () => {
+  const { schedule, withCycle } = await import('../src/schedule');
+  const cycle = ['a', 'b', 'c', null, 'd', 'e', null], all = [{ from: '', cycle }];
+  const s = (workout_id: string, day: string, extra = {}) => ({ id: day + workout_id, updated_at: '', deleted: false, workout_id, name: '', day, started_at: `${day}T10:00:00Z`, finished_at: `${day}T11:00:00Z`, ...extra });
+  const m = (day: string, status: any, workout_id: string | null = null) => ({ id: day, updated_at: '', deleted: false, day, status, workout_id, note: null });
+  const run = (ses: any[], marks: any[], now: string, from: string, to: string, cy: any = all) => [...schedule(cy, ses, marks, from, to, now).values()].map((x) => `${x.label}:${x.plan === undefined ? '' : x.plan ?? '-'}`).join(' ');
+  expect(run([], [], '2027-01-02', '2027-01-01', '2027-01-06')).toBe('none: planned:a planned:b planned:c rest:- planned:d');
+  expect(run([s('c', '2026-12-31', { imported: true })], [], '2027-01-01', '2027-01-01', '2027-01-01')).toBe('planned:a');
+  // Missed on the 2nd and 3rd: b is still next on the 4th.
+  expect(run([s('a', '2027-01-01')], [], '2027-01-04', '2027-01-01', '2027-01-06')).toBe('done:a missed:b missed:b planned:b planned:c rest:-');
+  expect(run([s('a', '2027-01-01'), s('b', '2027-01-02'), s('c', '2027-01-03')], [], '2027-01-04', '2027-01-04', '2027-01-05')).toBe('rest:- planned:d');
+  // Training through a rest day uses it up.
+  expect(run([s('a', '2027-01-01'), s('b', '2027-01-02'), s('c', '2027-01-03'), s('d', '2027-01-04')], [], '2027-01-05', '2027-01-05', '2027-01-06')).toBe('planned:e rest:-');
+  // Swap: c tomorrow, and b comes straight after instead of getting lost.
+  expect(run([s('a', '2027-01-01')], [m('2027-01-02', null, 'c')], '2027-01-01', '2027-01-02', '2027-01-05')).toBe('planned:c planned:b rest:- planned:d');
+  // Moved onto a rest day: the rest comes the day after.
+  expect(run([s('a', '2027-01-01'), s('b', '2027-01-02'), s('c', '2027-01-03')], [m('2027-01-04', null, 'd')], '2027-01-03', '2027-01-04', '2027-01-06')).toBe('planned:d rest:- planned:e');
+  expect(run([s('a', '2027-01-01'), s('c', '2027-01-02')], [], '2027-01-03', '2027-01-03', '2027-01-04')).toBe('planned:b rest:-');
+  expect(run([s('a', '2027-01-01')], [m('2027-01-02', 'skipped')], '2027-01-02', '2027-01-02', '2027-01-04')).toBe('skipped:b planned:c rest:-');
+  expect(run([s('a', '2027-01-01')], [m('2027-01-02', 'injury'), m('2027-01-03', 'injury')], '2027-01-04', '2027-01-02', '2027-01-04')).toBe('injury:- injury:- planned:b');
+  expect(run([s('a', '2027-01-01')], [m('2027-01-02', 'rest')], '2027-01-02', '2027-01-02', '2027-01-03')).toBe('rest:- planned:b');
+  // An unfinished workout is shown as such and doesn't count as done.
+  expect(run([s('a', '2027-01-01'), s('b', '2027-01-02', { finished_at: null })], [], '2027-01-03', '2027-01-02', '2027-01-03')).toBe('open:b planned:b');
+  // A new cycle today leaves the past as it was and carries on after the last workout.
+  const two = withCycle(undefined, cycle, ['x', 'b', 'a', 'y'], '2027-01-03');
+  expect(run([s('a', '2027-01-01')], [], '2027-01-03', '2027-01-01', '2027-01-04', two)).toBe('done:a missed:b planned:y planned:x');
+  expect(withCycle(two, [], ['z'], '2027-01-03')).toHaveLength(2);
+  // The same workout twice in a cycle
+  expect(run([s('a', '2027-01-01'), s('b', '2027-01-02')], [], '2027-01-03', '2027-01-03', '2027-01-04', [{ from: '', cycle: ['a', 'b', 'a', 'c'] }])).toBe('planned:a planned:c');
 });
 test('what to beat comes from the same workout, and a corrected machine keeps its history', async () => {
   const { lastTime, changeKind } = await import('../src/training');
@@ -138,13 +155,14 @@ test('weekly charts, one-rep max and the log book point', async () => {
   expect(metrics('cardio', 'kg')[2].of([{ seconds: 600, metres: 2000 } as any])).toBe(12);
 });
 test('the menu and checklist follow the cycle, and a tick on two devices is one tick', async () => {
-  const { applies, dayId, dayPlan } = await import('../src/stats');
-  const s = (workout_id: string, day: string) => ({ workout_id, day, started_at: `${day}T10:00:00Z`, finished_at: `${day}T11:00:00Z`, deleted: false }) as any, cycle = ['push', 'legs', null];
+  const { applies, dayId, dayPlan } = await import('../src/stats'), { schedule } = await import('../src/schedule');
+  const s = (workout_id: string, day: string) => ({ workout_id, day, started_at: `${day}T10:00:00Z`, finished_at: `${day}T11:00:00Z`, deleted: false }) as any;
+  const on = (ses: any[], day: string, now = day) => dayPlan(schedule([{ from: '', cycle: ['push', 'legs', null] }], ses, [], day, day, now).get(day));
   const cardio = { days: 'all' as const, except_workout: 'legs' };
-  expect(dayPlan('2027-01-05', cycle, [s('push', '2027-01-04')], '2027-01-05')).toEqual({ train: true, workoutId: 'legs' });
-  expect(applies(cardio, dayPlan('2027-01-05', cycle, [s('push', '2027-01-04')], '2027-01-05'))).toBe(false);
-  expect(dayPlan('2027-01-06', cycle, [s('legs', '2027-01-05')], '2027-01-06').train).toBe(false);
-  expect(dayPlan('2027-01-05', cycle, [s('legs', '2027-01-05')], '2027-01-06')).toEqual({ train: true, workoutId: 'legs' });
+  expect(on([s('push', '2027-01-04')], '2027-01-05')).toEqual({ train: true, workoutId: 'legs' });
+  expect(applies(cardio, on([s('push', '2027-01-04')], '2027-01-05'))).toBe(false);
+  expect(on([s('push', '2027-01-04'), s('legs', '2027-01-05')], '2027-01-06').train).toBe(false);
+  expect(on([s('push', '2027-01-04'), s('legs', '2027-01-05')], '2027-01-05', '2027-01-06')).toEqual({ train: true, workoutId: 'legs' });
   const a = device(), b = device(), h = await a.save('habits', { name: 'Steps', detail: null, days: 'all', except_workout: null, position: 0 }), r = remote(ME);
   for (const d of [a, b]) await d.save('habit_logs', { id: await dayId(h.id, '2027-01-05'), day: '2027-01-05', habit_id: h.id });
   await syncOnce(a, r); await syncOnce(b, r); await syncOnce(a, r);

@@ -1,24 +1,20 @@
-import { useLiveQuery } from 'dexie-react-hooks';
 import { useState, type FormEvent } from 'react';
-import type { Row, TableName } from './db';
 import { Icon } from './icons';
 import { applies, dayId, dayPlan, shift, type Days, type Habit, type HabitLog, type Meal, type MealLog } from './stats';
-import { today, type Session } from './training';
-import { type Ctx } from './ui';
+import type { DayInfo } from './schedule';
+import { today } from './training';
+import { useAll, type Ctx } from './ui';
 
 const int = (s: string) => { const n = Math.round(parseFloat(s.replace(',', '.'))); return Number.isFinite(n) && n >= 0 ? Math.min(n, 9999) : null; };
 const byPlace = (a: { position: number }, b: { position: number }) => a.position - b.position;
-function useAll<T extends Row>(db: Ctx['db'], t: TableName, day?: string) {
-  return useLiveQuery(async () => (await (day ? db.rows<T>(t).where('day').equals(day) : db.rows<T>(t)).toArray()).filter((x) => !x.deleted), [db, t, day]);
-}
 
 /** Meals and checklist for today, or yesterday if something was forgotten. */
-export function Daily({ ctx, cycle, sessions }: { ctx: Ctx; cycle: (string | null)[]; sessions: Session[] }) {
+export function Daily({ ctx, days }: { ctx: Ctx; days: Map<string, DayInfo> }) {
   const { db, saved } = ctx, now = today(), [back, setBack] = useState(false), day = back ? shift(now, -1) : now;
   const meals = useAll<Meal>(db, 'meals'), logs = useAll<MealLog>(db, 'meal_logs', day), habits = useAll<Habit>(db, 'habits'), ticks = useAll<HabitLog>(db, 'habit_logs', day), every = useAll<MealLog>(db, 'meal_logs');
   const [forced, setForced] = useState<Record<string, boolean>>({});
   if (!meals || !logs || !habits || !ticks || !every) return null;
-  const plan = dayPlan(day, cycle, sessions);
+  const plan = dayPlan(days.get(day));
   // Once a meal from one menu is ticked, that menu stays for the day, on every device.
   const eaten = logs.map((l) => meals.find((m) => m.id === l.meal_id)?.days).find((x) => x === 'train' || x === 'rest');
   const train = forced[day] ?? (eaten ? eaten === 'train' : plan.train);

@@ -1,10 +1,14 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useState } from 'react';
 import type { Exercise, Unit } from './db';
+import type { Activity } from './body';
+import { ActivityRow, useDays, WeekStrip } from './Calendar';
 import { Daily } from './Daily';
 import { Icon } from './icons';
-import { describe, fromKg, lastTime, num, SET_NAME, today, toKg, upNext, type PlanItem, type PlanSet, type Session, type SetRow, type Workout } from './training';
-import { Badge, Bar, Hero, heroFor, Quote, range, summary, useExercises, useSessions, useSettings, useWorkouts, type Ctx } from './ui';
+import { addDays, nextPlanned } from './schedule';
+import { Targets } from './Targets';
+import { describe, fromKg, lastTime, num, SET_NAME, today, toKg, type PlanItem, type PlanSet, type Session, type SetRow, type Workout } from './training';
+import { Badge, Bar, Hero, heroFor, Quote, range, summary, useAll, useExercises, useSettings, useWorkouts, type Ctx } from './ui';
 import doneImg from './img/done.jpg';
 
 const PLAIN: PlanSet = { t: 'work', lo: 8, hi: 12 };
@@ -16,39 +20,36 @@ async function start({ db, saved, go }: Ctx, w: Workout) {
   saved(); go({ session: s.id });
 }
 
-export function Today({ ctx, toPlan }: { ctx: Ctx; toPlan: () => void }) {
-  const { db, go } = ctx;
-  const workouts = useWorkouts(db), sessions = useSessions(db), exercises = useExercises(db), settings = useSettings(ctx);
-  const [picked, setPicked] = useState<string | null>(null);
-  if (!workouts || !sessions || !exercises || !settings.ready) return null;
-  if (!workouts.length) return <><Hero img={heroFor()} title="Build your first workout"><button className="primary" onClick={toPlan}>Go to Plan</button></Hero><Daily ctx={ctx} cycle={[]} sessions={sessions} /><Quote /></>;
+export function Today({ ctx, toPlan, openDay }: { ctx: Ctx; toPlan: () => void; openDay: (day: string) => void }) {
+  const { db, go } = ctx, now = today(), d = useDays(ctx, addDays(now, -1), addDays(now, 21)), exercises = useExercises(db), acts = useAll<Activity>(db, 'activities');
+  const [picked, setPicked] = useState<string | null>(null), [choosing, setChoosing] = useState(false);
+  if (!d || !exercises || !acts) return null;
+  const { workouts, sessions } = d, info = d.days.get(now)!, moved = acts.filter((a) => a.day === now), extra = <>
+    <Targets ctx={ctx} day={now} info={info} />
+    <section className="card">{moved.map((a) => <ActivityRow key={a.id} a={a} open={() => go({ activity: a.id })} />)}<button className="second" onClick={() => go({ activity: 'new', day: now })}><Icon name="plus" size={18} />Add a run, walk or other activity</button></section></>;
+  if (!workouts.length) return <div className="cols"><div><Hero img={heroFor()} title="Build your first workout"><button className="primary" onClick={toPlan}>Go to Plan</button></Hero>{extra}</div><div><Daily ctx={ctx} days={d.days} /><Quote /></div></div>;
   const open = sessions.filter((s) => !s.finished_at && !s.imported).sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
-  const cycle = settings.cycle.filter((id) => id === null || workouts.some((w) => w.id === id));
-  const next = upNext(cycle, sessions);
-  const w = workouts.find((x) => x.id === (picked ?? open?.workout_id ?? next.workoutId)) ?? workouts[0];
-  const resting = next.rest && !picked && !open, isOpen = open && open.workout_id === w.id;
-  const now = cycle.indexOf(next.workoutId);
-  // On a rest day, light up the rest tile that sits just before the next workout.
-  const lit = open ? cycle.indexOf(open.workout_id) : resting ? (now - 1 + cycle.length) % cycle.length : now;
+  const next = nextPlanned(d.days, now), w = workouts.find((x) => x.id === (picked ?? open?.workout_id ?? next?.plan)) ?? workouts[0];
+  const off = ['rest', 'injury', 'sick', 'away', 'skipped'].includes(info.label) && !picked && !open, isOpen = open && open.workout_id === w.id;
   return (
     <>
-      {cycle.length > 0 && <div className="cycle" aria-label="Your cycle">{cycle.map((id, i) => {
-        const c = workouts.find((x) => x.id === id);
-        return c ? <button key={i} className={i === lit ? 'on' : ''} aria-current={i === lit ? 'step' : undefined} aria-pressed={c.id === w.id && !resting} onClick={() => setPicked(c.id)}>{c.name}</button>
-          : <span key={i} className={i === lit ? 'on' : ''}>Rest</span>; })}</div>}
+      <WeekStrip ctx={ctx} open={openDay} />
       <div className="cols"><div>
-      {resting
-        ? <Hero img={heroFor(w)} title="Rest day" tags={[`Next: ${w.name}`]}><button className="ghost" onClick={() => setPicked(w.id)}>Train anyway</button></Hero>
+      {off
+        ? <Hero img={heroFor(w)} title={{ injury: 'Injured', sick: 'Sick day', away: 'Away', skipped: 'Skipped today' }[info.label as string] ?? 'Rest day'} tags={[`Next: ${w.name}`]}>{(info.label === 'injury' || info.label === 'sick') && <p className="small">Your plan waits until you’re ready.</p>}<button className="ghost" onClick={() => setPicked(w.id)}>Train anyway</button></Hero>
         : <Hero img={heroFor(w)} title={w.name} tags={[`${w.items.length} exercises`, `${w.items.reduce((n, i) => n + i.sets.length, 0)} sets`]}>
-            {next.doneToday && !open && !picked && <p className="small">You’ve trained today. This one is next.</p>}
+            {info.label === 'done' && !open && !picked && <p className="small">You’ve trained today. This one is next.</p>}
             {isOpen ? <button className="primary" onClick={() => go({ session: open.id })}>Continue workout</button>
               : open ? <button className="primary" onClick={() => go({ session: open.id })}>Finish {open.name} first</button>
               : <button className="primary" disabled={!w.items.length} onClick={() => start(ctx, w)}>Start workout</button>}
+            {!open && workouts.length > 1 && <button className="ghost" aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>Do a different one</button>}
+            {choosing && !open && <div className="chips blue">{workouts.map((x) => <button key={x.id} aria-pressed={x.id === w.id} onClick={() => { setPicked(x.id); setChoosing(false); }}>{x.name}</button>)}</div>}
           </Hero>}
-      {!resting && <section className="card"><h2>Exercises</h2>{w.items.map((i, n) => { const e = exercises.find((x) => x.id === i.exercise_id); return e && (
+      {extra}
+      {!off && <section className="card"><h2>Exercises</h2>{w.items.map((i, n) => { const e = exercises.find((x) => x.id === i.exercise_id); return e && (
         <div className="row" key={n}><Badge kind={e.kind} /><div><b>{e.name}</b><span className="muted small">{summary(i.sets, e.kind)}</span></div></div>); })}</section>}
       </div><div>
-      <Daily ctx={ctx} cycle={cycle} sessions={sessions} />
+      <Daily ctx={ctx} days={d.days} />
       <Quote />
       </div></div>
     </>
